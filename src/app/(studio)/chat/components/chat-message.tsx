@@ -249,8 +249,8 @@ export function ChatMessage({
 
         <div
           className={cls(
-            "rounded-2xl px-4 py-3",
-            isUser ? "bg-default rounded-tr-md" : "bg-surface-secondary rounded-tl-md"
+            "rounded-sm px-4 py-3",
+            isUser ? "bg-default rounded-tr-sm" : "bg-surface-secondary rounded-tl-sm"
           )}>
           {draft !== null ? (
             <div className='flex w-[36rem] max-w-full flex-col gap-2'>

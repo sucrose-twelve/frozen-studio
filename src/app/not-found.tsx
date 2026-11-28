@@ -17,7 +17,7 @@ export default function NotFound() {
       </p>
       <NextLink
         href='/'
-        className='bg-accent text-accent-foreground hover:bg-accent-hover inline-flex h-9 items-center rounded-full px-4 text-sm font-medium transition-colors'>
+        className='bg-accent text-accent-foreground hover:bg-accent-hover inline-flex h-9 items-center rounded-sm px-4 text-sm font-medium transition-colors'>
         Back to the studio
       </NextLink>
     </main>

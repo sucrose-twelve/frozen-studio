@@ -69,7 +69,9 @@ two controls beside them. Use them; don't restyle per form.
 - `SwitchField` — an on/off setting with a one-line explanation.
 - `FormDivider` — the thick (2px) rule between zones.
 - `OptionGroup` — a typed row of buttons where exactly one is chosen. Use it for any short
-  fixed set (quality, size, length); a `Select` is for a list that can grow (models).
+  fixed set (quality, size, length); a `Select` is for a list that can grow (models). Its
+  buttons are attached (one band of background) with a `ToggleButtonGroup.Separator` in
+  every button but the first.
 - `KindSwitch` — the switch between kinds of media, used by the studio (its modes) and the
   gallery (its filter): the kinds that are made as named buttons in one group, and Cutout
   beside them as an icon-only button, with one choice across both groups. On/off settings
@@ -217,6 +219,12 @@ variants from those. So:
   `text-danger`, `text-warning`, `bg-success`.
 - Surfaces step up from the page: `background` → `surface` (panels) → `surface-secondary`
   (tiles inside a panel) → `surface-tertiary`. A panel is `.use-panel`.
+- **Corners are `rounded-sm`** (0.25rem) everywhere. `theme.css` pins HeroUI's whole
+  radius scale to it in `@theme inline` (`--radius-md` … `--radius-4xl`): HeroUI declares
+  the scale inline, so its classes are compiled with the value and a runtime `:root`
+  override does nothing. Write `rounded-sm` and nothing larger. `rounded-full` is only for
+  dots, avatars and the slider's position dots. After changing an `@theme` value, restart
+  `next dev`: Turbopack kept compiling utilities with the old one.
 - Frost is for the **one** primary action on screen and for marking the current item.
   Selection inside a control is glacier. Status colours (`success`, `warning`, `danger`)
   are only for status.

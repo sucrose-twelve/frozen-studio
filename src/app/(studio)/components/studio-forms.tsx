@@ -49,8 +49,8 @@ export function StudioForms() {
   }, [prefill, setMode])
 
   return (
-    <aside className='use-panel flex min-h-0 flex-col overflow-hidden'>
-      <div className='border-separator border-b p-4'>
+    <aside className='bg-surface border-l-separator flex min-w-120 flex-col overflow-hidden border-l'>
+      <div className='border-separator border-b'>
         <KindSwitch
           label='Mode'
           items={MAKER_MODES}
@@ -60,7 +60,7 @@ export function StudioForms() {
         />
       </div>
 
-      <div className='min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pt-4'>
+      <div className='flex-1 overflow-x-hidden overflow-y-auto px-4 pt-4'>
         <div hidden={mode !== "image"} className='h-full'>
           <ImageForm isActive={mode === "image"} />
         </div>

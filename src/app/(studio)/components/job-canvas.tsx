@@ -103,7 +103,7 @@ export function JobCanvas({
       <Notice
         icon={<CircleAlert size={36} strokeWidth={1.5} className='text-danger' />}
         title='This job failed'>
-        <pre className='bg-field text-muted max-h-48 w-full overflow-auto rounded-lg p-3 text-left text-xs whitespace-pre-wrap'>
+        <pre className='bg-field text-muted max-h-48 w-full overflow-auto rounded-sm p-3 text-left text-xs whitespace-pre-wrap'>
           {live?.error ?? job.error ?? "No reason was recorded."}
         </pre>
         {recovery}

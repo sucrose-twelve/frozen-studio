@@ -33,7 +33,7 @@
    * A panel of the studio: one step above the page, with a hairline edge.
    */
   .use-panel {
-    @apply border-border bg-surface rounded-2xl border;
+    @apply border-border bg-surface rounded-sm border;
   }
 
   /**

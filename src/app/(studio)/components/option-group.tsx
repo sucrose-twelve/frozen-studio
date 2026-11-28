@@ -14,6 +14,9 @@ export type Option<T extends string | number> = {
 /**
  * A row of buttons where exactly one is chosen: quality, size, length. A typed front for HeroUI's
  * `ToggleButtonGroup`, whose keys are strings, so the option's own value comes back out.
+ *
+ * The buttons are attached, one band of background with a thin separator between each two, rather than
+ * spaced apart.
  */
 export function OptionGroup<T extends string | number>({
   label,
@@ -48,17 +51,17 @@ export function OptionGroup<T extends string | number>({
       selectionMode='single'
       size='sm'
       fullWidth
-      isDetached
       disallowEmptySelection
       isDisabled={isDisabled}
       selectedKeys={selectedKeys}
       onSelectionChange={handleSelectionChange}>
-      {options.map((option) => (
+      {options.map((option, index) => (
         <ToggleButton
           key={option.value}
           id={String(option.value)}
           isDisabled={option.isDisabled}
           className='min-w-0 flex-1 px-2'>
+          {index > 0 ? <ToggleButtonGroup.Separator /> : null}
           {option.label}
         </ToggleButton>
       ))}

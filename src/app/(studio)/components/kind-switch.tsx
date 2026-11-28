@@ -1,6 +1,6 @@
 "use client"
 
-import { ToggleButton, ToggleButtonGroup } from "@heroui/react"
+import { Separator, ToggleButton, ToggleButtonGroup } from "@heroui/react"
 import type { IconProps } from "@keyline-icons/react"
 import { useCallback, useMemo } from "react"
 
@@ -89,7 +89,7 @@ export function KindSwitch<T extends string>({
   )
 
   return (
-    <div className={cls("flex gap-x-2", className)}>
+    <div className={cls("flex", className)}>
       <ToggleButtonGroup
         aria-label={label}
         selectionMode='single'
@@ -99,13 +99,14 @@ export function KindSwitch<T extends string>({
         selectedKeys={kindKeys}
         onSelectionChange={handleKindChange}>
         {items.map(({ id, label: name, Icon }, index) => (
-          <ToggleButton key={id} id={id} className='min-w-0 flex-1 px-2'>
+          <ToggleButton key={id} id={id} className='min-w-0 flex-1 rounded-none px-2'>
             {index > 0 ? <ToggleButtonGroup.Separator /> : null}
             <Icon size={17} strokeWidth={1.75} />
             {name}
           </ToggleButton>
         ))}
       </ToggleButtonGroup>
+      <Separator orientation='vertical' />
       <ToggleButtonGroup
         aria-label={[tool, ...toggles].map((item) => item.label).join(" and ")}
         selectionMode='multiple'
@@ -113,7 +114,12 @@ export function KindSwitch<T extends string>({
         selectedKeys={iconKeys}
         onSelectionChange={handleIconChange}>
         {[tool, ...toggles].map(({ id, label: name, Icon }, index) => (
-          <ToggleButton key={id} id={id} isIconOnly aria-label={name}>
+          <ToggleButton
+            key={id}
+            id={id}
+            isIconOnly
+            aria-label={name}
+            className='rounded-none'>
             {index > 0 ? <ToggleButtonGroup.Separator /> : null}
             <Icon size={17} strokeWidth={1.75} />
           </ToggleButton>

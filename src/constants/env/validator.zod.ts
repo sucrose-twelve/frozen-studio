@@ -5,7 +5,7 @@ export const envSchema = z.object({
     .union([z.literal("production"), z.literal("development")])
     .default("development"),
   APP_NAME: z.string().default("project_frozen"),
-  APP_URL: z.string().default("http://localhost:8190"),
+  APP_URL: z.string().default("http://localhost:8448"),
   TZ: z.string().default("Asia/Bangkok")
 })
 

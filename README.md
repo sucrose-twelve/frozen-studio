@@ -209,7 +209,7 @@ and holds back VRAM for any other program that is using the card. Output goes to
 ### By hand
 
 ```sh
-bun run dev              # the app on http://localhost:8190, and the worker
+bun run dev              # the app on http://localhost:8448, and the worker
 ```
 
 Start ComfyUI first, or at any point: until it is up, the header's status chip shows an

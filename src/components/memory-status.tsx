@@ -60,7 +60,7 @@ export function MemoryStatus() {
   return (
     <Tooltip delay={200}>
       <Tooltip.Trigger>
-        <span className='border-border bg-surface text-foreground inline-flex h-8 items-center gap-4 rounded-full border px-3 text-xs font-medium whitespace-nowrap'>
+        <span className='border-border bg-surface text-foreground inline-flex h-8 items-center gap-4 rounded-sm border px-3 text-xs font-medium whitespace-nowrap'>
           <MemoryGauge label='RAM' usage={ram} />
           {vram ? <MemoryGauge label='VRAM' usage={vram} /> : null}
         </span>

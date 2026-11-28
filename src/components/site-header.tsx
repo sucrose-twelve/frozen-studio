@@ -1,8 +1,7 @@
-import { ArrowUpRight, Snowflake } from "@keyline-icons/react"
+import { Snowflake } from "@keyline-icons/react"
 import NextLink from "next/link"
 
 import { APP_NAME } from "@/constants"
-import { COMFY } from "@/constants/env"
 
 import { EngineStatus } from "./engine-status"
 import { HeaderNav } from "./header-nav"
@@ -17,9 +16,9 @@ import { MemoryStatus } from "./memory-status"
 export function SiteHeader() {
   return (
     <header className='border-separator bg-background/85 sticky top-0 z-40 h-16 border-b backdrop-blur'>
-      <div className='flex h-full items-center gap-6 px-5'>
+      <div className='flex h-full items-center gap-x-8 px-5'>
         <NextLink href='/' className='flex items-center gap-3'>
-          <span className='bg-accent text-accent-foreground grid size-9 place-items-center rounded-xl'>
+          <span className='bg-accent text-accent-foreground grid size-9 place-items-center rounded-sm'>
             <Snowflake size={20} strokeWidth={1.75} />
           </span>
           <span className='leading-tight'>
@@ -37,14 +36,6 @@ export function SiteHeader() {
         <div className='ml-auto flex items-center gap-3'>
           <MemoryStatus />
           <EngineStatus />
-          <a
-            href={COMFY.url}
-            target='_blank'
-            rel='noreferrer'
-            className='text-muted hover:text-foreground inline-flex items-center gap-1 text-xs font-medium transition-colors'>
-            ComfyUI
-            <ArrowUpRight size={14} strokeWidth={1.75} />
-          </a>
         </div>
       </div>
     </header>

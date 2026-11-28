@@ -564,6 +564,7 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
             fullWidth
             rows={2}
             variant='secondary'
+            className='max-h-64 min-h-28 resize-y'
             disabled={isTurbo}
             placeholder='What to avoid. Leave empty unless something keeps showing up.'
             {...form.register("negative")}
@@ -641,34 +642,33 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
           </p>
         )}
         <div className='grid grid-cols-[1fr_8rem] gap-3'>
-          <FieldRow label='LoRA'>
-            <Select
-              aria-label='LoRA'
-              fullWidth
-              variant='secondary'
-              isDisabled={!hasLoras}
-              value={lora && loras?.includes(lora) ? lora : NO_LORA}
-              onChange={handleLoraChange}>
-              <Select.Trigger>
-                <Select.Value />
-                <Select.Indicator />
-              </Select.Trigger>
-              <Select.Popover>
-                <ListBox>
-                  <ListBox.Item id={NO_LORA} textValue='None'>
-                    None
+          {/* Labelled the way the Strength field beside it is, so the two line up */}
+          <Select
+            fullWidth
+            variant='secondary'
+            isDisabled={!hasLoras}
+            value={lora && loras?.includes(lora) ? lora : NO_LORA}
+            onChange={handleLoraChange}>
+            <Label className='text-muted text-xs'>LoRA</Label>
+            <Select.Trigger>
+              <Select.Value />
+              <Select.Indicator />
+            </Select.Trigger>
+            <Select.Popover>
+              <ListBox>
+                <ListBox.Item id={NO_LORA} textValue='None'>
+                  None
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+                {(loras ?? []).map((name) => (
+                  <ListBox.Item key={name} id={name} textValue={loraLabel(name)}>
+                    {loraLabel(name)}
                     <ListBox.ItemIndicator />
                   </ListBox.Item>
-                  {(loras ?? []).map((name) => (
-                    <ListBox.Item key={name} id={name} textValue={loraLabel(name)}>
-                      {loraLabel(name)}
-                      <ListBox.ItemIndicator />
-                    </ListBox.Item>
-                  ))}
-                </ListBox>
-              </Select.Popover>
-            </Select>
-          </FieldRow>
+                ))}
+              </ListBox>
+            </Select.Popover>
+          </Select>
           <NumberField
             fullWidth
             variant='secondary'

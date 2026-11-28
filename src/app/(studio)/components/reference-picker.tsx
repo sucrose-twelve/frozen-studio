@@ -128,7 +128,7 @@ export function ReferencePicker({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       className={cls(
-        "border-field-border bg-field flex flex-col gap-2 rounded-xl border border-dashed p-2 transition-colors",
+        "border-field-border bg-field flex flex-col gap-2 rounded-sm border border-dashed p-2 transition-colors",
         isDragOver && "border-glacier bg-surface-secondary"
       )}>
       <input
@@ -145,7 +145,7 @@ export function ReferencePicker({
           {value.map((asset, index) => (
             <li
               key={asset.id}
-              className='group bg-surface-secondary relative aspect-square overflow-hidden rounded-lg'>
+              className='group bg-surface-secondary relative aspect-square overflow-hidden rounded-sm'>
               <Image
                 src={asset.url}
                 alt={`Reference ${index + 1}`}
@@ -156,7 +156,7 @@ export function ReferencePicker({
                 className='size-full object-contain'
               />
               {isOrdered ? (
-                <span className='bg-night/80 text-frost absolute top-1 left-1 grid size-5 place-items-center rounded-full text-[10px] font-semibold'>
+                <span className='bg-night/80 text-frost absolute top-1 left-1 grid size-5 place-items-center rounded-sm text-[10px] font-semibold'>
                   {index + 1}
                 </span>
               ) : null}
@@ -164,7 +164,7 @@ export function ReferencePicker({
                 type='button'
                 aria-label={`Remove reference ${index + 1}`}
                 onClick={() => handleRemove(asset.id)}
-                className='bg-night/80 text-frost hover:bg-danger absolute top-1 right-1 grid size-5 place-items-center rounded-full transition-colors hover:text-white'>
+                className='bg-night/80 text-frost hover:bg-danger absolute top-1 right-1 grid size-5 place-items-center rounded-sm transition-colors hover:text-white'>
                 <X size={12} strokeWidth={2.25} />
               </button>
               {isOrdered && value.length > 1 ? (
@@ -174,7 +174,7 @@ export function ReferencePicker({
                     aria-label={`Move reference ${index + 1} earlier`}
                     disabled={index === 0}
                     onClick={() => handleMove(index, -1)}
-                    className='bg-night/80 text-frost grid size-5 place-items-center rounded-full disabled:opacity-30'>
+                    className='bg-night/80 text-frost grid size-5 place-items-center rounded-sm disabled:opacity-30'>
                     <ArrowLeft size={12} strokeWidth={2.25} />
                   </button>
                   <button
@@ -182,7 +182,7 @@ export function ReferencePicker({
                     aria-label={`Move reference ${index + 1} later`}
                     disabled={index === value.length - 1}
                     onClick={() => handleMove(index, 1)}
-                    className='bg-night/80 text-frost grid size-5 place-items-center rounded-full disabled:opacity-30'>
+                    className='bg-night/80 text-frost grid size-5 place-items-center rounded-sm disabled:opacity-30'>
                     <ArrowRight size={12} strokeWidth={2.25} />
                   </button>
                 </span>
@@ -193,7 +193,7 @@ export function ReferencePicker({
           {Array.from({ length: uploading }, (_, index) => (
             <li
               key={`uploading-${index}`}
-              className='bg-surface-secondary grid aspect-square place-items-center rounded-lg'>
+              className='bg-surface-secondary grid aspect-square place-items-center rounded-sm'>
               <Spinner size='sm' color='current' />
             </li>
           ))}
@@ -204,7 +204,7 @@ export function ReferencePicker({
                 type='button'
                 aria-label='Add a reference image'
                 onClick={handlePick}
-                className='border-field-border text-muted hover:border-glacier hover:text-foreground grid aspect-square w-full place-items-center rounded-lg border border-dashed transition-colors'>
+                className='border-field-border text-muted hover:border-glacier hover:text-foreground grid aspect-square w-full place-items-center rounded-sm border border-dashed transition-colors'>
                 <ImagePlus size={20} strokeWidth={1.5} />
               </button>
             </li>
@@ -214,7 +214,7 @@ export function ReferencePicker({
         <button
           type='button'
           onClick={handlePick}
-          className='text-muted hover:text-foreground flex flex-col items-center gap-1.5 rounded-lg px-3 py-5 text-center transition-colors'>
+          className='text-muted hover:text-foreground flex flex-col items-center gap-1.5 rounded-sm px-3 py-5 text-center transition-colors'>
           <ImagePlus size={22} strokeWidth={1.5} />
           <span className='text-foreground text-sm font-medium'>Add images</span>
           <span className='text-xs'>{hint}</span>

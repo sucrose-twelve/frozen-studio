@@ -39,7 +39,7 @@ export default function RouteError({
       </p>
 
       {detail ? (
-        <pre className='bg-field text-muted max-h-48 w-full overflow-auto rounded-lg p-3 text-left text-xs whitespace-pre-wrap'>
+        <pre className='bg-field text-muted max-h-48 w-full overflow-auto rounded-sm p-3 text-left text-xs whitespace-pre-wrap'>
           {detail}
         </pre>
       ) : null}
@@ -51,7 +51,7 @@ export default function RouteError({
         </Button>
         <NextLink
           href='/'
-          className='hover:bg-surface inline-flex h-9 items-center rounded-full px-4 text-sm font-medium transition-colors'>
+          className='hover:bg-surface inline-flex h-9 items-center rounded-sm px-4 text-sm font-medium transition-colors'>
           Back to the studio
         </NextLink>
       </div>

@@ -7,7 +7,7 @@ import { useMemo, useState } from "react"
 import type { AssetView, JobDetail } from "@/actions/jobs/read"
 import { cls } from "@/libs/utils"
 
-import { resultFacts } from "../utils"
+import { aspectOf, resultFacts } from "../utils"
 import { OptionGroup, type Option } from "./option-group"
 import { ResultActions } from "./result-actions"
 
@@ -81,13 +81,13 @@ export function JobResult({
           width={asset.width}
           height={asset.height}
           className={cls(
-            "h-auto max-h-full w-auto max-w-full rounded-xl object-contain shadow-2xl shadow-black/40",
+            "h-auto max-h-full w-auto max-w-full rounded-sm object-contain shadow-2xl shadow-black/40",
             hasAlpha && "use-checkerboard"
           )}
         />
 
         {hasCutouts && originals.length > 0 ? (
-          <div className='bg-surface/90 absolute top-3 right-3 w-44 rounded-full p-1 backdrop-blur'>
+          <div className='bg-surface/90 absolute top-3 right-3 w-44 rounded-sm p-1 backdrop-blur'>
             <OptionGroup
               label='Variant'
               value={variant}
@@ -102,14 +102,16 @@ export function JobResult({
         {shown.length > 1 ? (
           <ul className='flex gap-2 overflow-x-auto'>
             {shown.map((item, itemIndex) => (
-              <li key={item.id}>
+              <li key={item.id} className='shrink-0'>
                 <button
                   type='button'
                   aria-label={`Show image ${itemIndex + 1}`}
                   aria-pressed={item.id === asset.id}
                   onClick={() => setIndex(itemIndex)}
+                  // As tall as the row, as wide as the picture's own shape
+                  style={{ aspectRatio: aspectOf(item) }}
                   className={cls(
-                    "bg-surface-secondary block size-14 overflow-hidden rounded-lg border-2 transition-colors",
+                    "bg-surface-secondary block h-14 overflow-hidden rounded-sm border-2 transition-colors",
                     item.id === asset.id
                       ? "border-accent"
                       : "hover:border-glacier border-transparent"
@@ -119,7 +121,7 @@ export function JobResult({
                     alt=''
                     width={item.width}
                     height={item.height}
-                    sizes='56px'
+                    sizes={`${Math.ceil(aspectOf(item) * 56)}px`}
                     quality={75}
                     className='size-full object-cover'
                   />

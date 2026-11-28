@@ -66,7 +66,7 @@ function PersonaForm({
           fullWidth
           rows={4}
           variant='secondary'
-          className='resize-y'
+          className='max-h-64 min-h-40 resize-y'
           placeholder='What the character knows about you'
           maxLength={CHAT_MAX_FIELD_LENGTH}
           value={description}
@@ -188,7 +188,7 @@ export function ChatSettings({
           <img
             src={portrait.url}
             alt={`${thread?.character.name ?? "The character"}'s portrait`}
-            className='bg-surface-secondary max-h-[22rem] w-full rounded-xl object-contain'
+            className='bg-surface-secondary max-h-88 w-full rounded-sm object-contain'
           />
         ) : null}
 

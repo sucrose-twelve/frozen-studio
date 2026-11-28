@@ -71,7 +71,7 @@ export function ImageSlider({
               width={image.width}
               height={image.height}
               className={cls(
-                "h-auto max-h-full w-auto max-w-full rounded-xl object-contain shadow-2xl shadow-black/40",
+                "h-auto max-h-full w-auto max-w-full rounded-sm object-contain shadow-2xl shadow-black/40",
                 image.role === "cutout" && "use-checkerboard"
               )}
             />
@@ -86,7 +86,7 @@ export function ImageSlider({
             isIconOnly
             aria-label='Previous image'
             isDisabled={!hasPrev}
-            className='bg-night/70 text-frost hover:bg-night absolute top-1/2 left-3 -translate-y-1/2 rounded-full backdrop-blur'
+            className='bg-night/70 text-frost hover:bg-night absolute top-1/2 left-3 -translate-y-1/2 rounded-sm backdrop-blur'
             onPress={handlePrev}>
             <ChevronLeft {...ICON} />
           </Button>
@@ -95,13 +95,13 @@ export function ImageSlider({
             isIconOnly
             aria-label='Next image'
             isDisabled={!hasNext}
-            className='bg-night/70 text-frost hover:bg-night absolute top-1/2 right-3 -translate-y-1/2 rounded-full backdrop-blur'
+            className='bg-night/70 text-frost hover:bg-night absolute top-1/2 right-3 -translate-y-1/2 rounded-sm backdrop-blur'
             onPress={handleNext}>
             <ChevronRight {...ICON} />
           </Button>
 
           <div className='absolute inset-x-0 bottom-3 flex justify-center'>
-            <div className='bg-night/70 flex items-center gap-1.5 rounded-full px-3 py-2 backdrop-blur'>
+            <div className='bg-night/70 flex items-center gap-1.5 rounded-sm px-3 py-2 backdrop-blur'>
               {images.map((image, imageIndex) => (
                 <button
                   key={image.id}

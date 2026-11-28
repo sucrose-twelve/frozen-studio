@@ -105,3 +105,11 @@ export function isLastResultOf(
 ) {
   return asset.role === "output" ? outputs <= 1 : results <= 1
 }
+
+/**
+ * Width over height of a picture, from the size stored with it, so a thumbnail has its shape before the
+ * file loads. Anything without a picture (stored as 0 × 0) is square.
+ */
+export function aspectOf(asset: Pick<AssetView, "width" | "height">) {
+  return asset.width > 0 && asset.height > 0 ? asset.width / asset.height : 1
+}

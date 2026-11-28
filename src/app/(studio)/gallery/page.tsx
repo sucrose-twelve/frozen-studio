@@ -12,7 +12,7 @@ import { cls } from "@/libs/utils"
 import { DeleteAssetButton } from "../components/delete-asset-button"
 import { DeleteJobButton } from "../components/delete-job-button"
 import { VoiceClip } from "../components/voice-clip"
-import { isLastResultOf } from "../utils"
+import { aspectOf, isLastResultOf } from "../utils"
 import { GalleryFilters } from "./components/gallery-filters"
 import { GalleryLoader } from "./components/gallery-loader"
 import { GalleryViewer } from "./components/gallery-viewer"
@@ -44,14 +44,6 @@ function viewerHref(query: QueryValidator, assetId: string) {
 }
 
 /**
- * Width over height of a result, from the size stored with it, so its tile has its shape before the file
- * loads. Anything without a picture (stored as 0 × 0) is square.
- */
-function aspectOf(asset: GalleryItem["asset"]) {
-  return asset.width > 0 && asset.height > 0 ? asset.width / asset.height : 1
-}
-
-/**
  * One picture: a link that opens it in the viewer, with a button over its corner that deletes this picture
  * alone (`DeleteAssetButton`), not its whole job. The link replaces the history entry and keeps the scroll,
  * so closing the viewer is where it was. A picture whose job made more than one (of its role) shows how
@@ -79,7 +71,7 @@ function GalleryTile({ item, href }: Readonly<{ item: GalleryItem; href: string 
         prefetch={false}
         style={{ aspectRatio: aspect }}
         className={cls(
-          "after:ring-border hover:after:ring-glacier relative block w-full overflow-hidden rounded-md after:absolute after:inset-0 after:rounded-[inherit] after:ring-1 after:transition-colors after:ring-inset",
+          "relative block w-full overflow-hidden rounded-sm",
           asset.role === "cutout" ? "use-checkerboard" : "bg-surface-secondary"
         )}>
         <Image
@@ -90,11 +82,11 @@ function GalleryTile({ item, href }: Readonly<{ item: GalleryItem; href: string 
           // A row grows past `--row-height` to fill the width, but rarely past 1.5 times it
           sizes={`${Math.ceil(aspect * 360)}px`}
           quality={75}
-          className='size-full object-cover'
+          className='size-full object-cover transition-[scale] duration-300 ease-in-out group-hover:scale-101'
         />
 
         {item.setSize > 1 ? (
-          <span className='bg-night/70 text-frost absolute top-2 left-2 inline-flex h-7 items-center gap-1 rounded-full px-2 text-xs font-medium tabular-nums'>
+          <span className='bg-night/70 text-frost absolute top-2 left-2 inline-flex h-7 items-center gap-1 rounded-sm px-2 text-xs font-medium tabular-nums'>
             <Images size={14} strokeWidth={1.75} aria-hidden />
             {item.setSize}
             <span className='sr-only'>images</span>
@@ -102,7 +94,7 @@ function GalleryTile({ item, href }: Readonly<{ item: GalleryItem; href: string 
         ) : null}
 
         {asset.isFavorite ? (
-          <span className='bg-night/70 text-warning absolute top-2 right-2 grid size-7 place-items-center rounded-full'>
+          <span className='bg-night/70 text-warning absolute top-2 right-2 grid size-7 place-items-center rounded-sm'>
             <Star size={14} />
           </span>
         ) : null}
@@ -115,7 +107,7 @@ function GalleryTile({ item, href }: Readonly<{ item: GalleryItem; href: string 
             outputs: item.setSize,
             results: item.jobResults
           })}
-          className='bg-night/75 text-frost hover:bg-night rounded-full'
+          className='bg-night/75 text-frost hover:bg-night rounded-sm'
         />
       </div>
     </li>
@@ -133,7 +125,7 @@ function GalleryClip({ item }: Readonly<{ item: GalleryItem }>) {
         href={studioHref(item)}
         aria-label='Open in the studio'
         title='Open in the studio'
-        className='text-muted hover:bg-surface-secondary hover:text-foreground grid size-8 place-items-center rounded-full transition-colors'>
+        className='text-muted hover:bg-surface-secondary hover:text-foreground grid size-8 place-items-center rounded-sm transition-colors'>
         <SquareArrowOutUpRight size={15} strokeWidth={1.75} />
       </NextLink>
       <DeleteJobButton jobId={item.jobId} resultCount={item.jobResults} />
@@ -183,7 +175,7 @@ export default async function Gallery({ searchParams }: NextSearchParams) {
           ))}
         </ul>
       ) : page.data.length > 0 ? (
-        <ul className='flex flex-wrap gap-1.5 [--row-height:14rem] after:grow-[1000000]'>
+        <ul className='flex flex-wrap gap-1 [--row-height:20rem] after:grow-1000000'>
           {page.data.map((item) => (
             <GalleryTile
               key={item.asset.id}

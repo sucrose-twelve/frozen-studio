@@ -17,6 +17,7 @@ export default async function StudioLayout({
     <StudioStoreProvider engine={engine} activeJobs={activeJobs}>
       <JobEvents />
       <JobToasts />
+
       <SiteHeader />
       <main>{children}</main>
     </StudioStoreProvider>

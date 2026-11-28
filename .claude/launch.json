@@ -5,7 +5,7 @@
       "name": "frozen-dev",
       "runtimeExecutable": "bun",
       "runtimeArgs": ["run", "dev"],
-      "port": 8190
+      "port": 8448
     }
   ]
 }

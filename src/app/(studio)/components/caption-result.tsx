@@ -79,7 +79,7 @@ export function CaptionResult({ job }: Readonly<{ job: JobDetail }>) {
               alt='The image that was described'
               width={image.width}
               height={image.height}
-              className='h-auto max-h-[60vh] w-auto max-w-full rounded-xl object-contain shadow-2xl shadow-black/40'
+              className='h-auto max-h-[60vh] w-auto max-w-full rounded-sm object-contain shadow-2xl shadow-black/40'
             />
           </div>
         ) : null}

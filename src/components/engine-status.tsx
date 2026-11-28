@@ -78,7 +78,7 @@ export function EngineStatus() {
     <Popover>
       <Popover.Trigger
         aria-label='Service status'
-        className='border-border bg-surface text-foreground hover:bg-surface-secondary inline-flex h-8 items-center gap-2 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors'>
+        className='border-border bg-surface text-foreground hover:bg-surface-secondary inline-flex h-8 items-center gap-2 rounded-sm border px-3 text-xs font-medium whitespace-nowrap transition-colors'>
         <span className={cls("size-2 rounded-full", TONE_CLASSES[tone])} />
         {engine ? "Online" : "Offline"}
         <ChevronDown size={14} strokeWidth={1.75} className='text-muted' />
@@ -102,7 +102,7 @@ export function EngineStatus() {
           )}
 
           {held >= VRAM_WARNING_GB && (
-            <p className='bg-warning/10 text-warning mt-3 flex gap-2 rounded-lg p-2.5 text-xs'>
+            <p className='bg-warning/10 text-warning mt-3 flex gap-2 rounded-sm p-2.5 text-xs'>
               <TriangleAlert size={14} strokeWidth={1.75} className='mt-px shrink-0' />
               <span>
                 {engine?.vramUsers

@@ -58,6 +58,6 @@ const [character] = await db
   })
   .returning({ id: schema.characters.id })
 
-console.log(`Created ${name}: http://localhost:8190/chat?character=${character?.id}`)
+console.log(`Created ${name}: http://localhost:8448/chat?character=${character?.id}`)
 console.log(`Sections read: ${[...sections.keys()].join(", ")}`)
 await db.$client.end()

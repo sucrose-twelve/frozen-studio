@@ -110,7 +110,7 @@ function IconLink({
         <NextLink
           href={href}
           aria-label={label}
-          className='text-muted hover:bg-surface-secondary hover:text-foreground grid size-9 shrink-0 place-items-center rounded-xl transition-colors'>
+          className='text-muted hover:bg-surface-secondary hover:text-foreground grid size-9 shrink-0 place-items-center rounded-sm transition-colors'>
           {children}
         </NextLink>
       </Tooltip.Trigger>
@@ -248,7 +248,7 @@ export function ChatSidebar({
                 aria-current={isCurrent ? "page" : undefined}
                 onClick={() => void showChat(chat.id)}
                 className={cls(
-                  "min-w-0 flex-1 truncate rounded-lg px-3 py-2 text-left text-sm transition-colors",
+                  "min-w-0 flex-1 truncate rounded-sm px-3 py-2 text-left text-sm transition-colors",
                   isCurrent
                     ? "bg-default text-foreground"
                     : "text-muted hover:bg-surface-secondary/60 hover:text-foreground"

@@ -55,7 +55,7 @@ export function GalleryFilters() {
   return (
     <KindSwitch
       label='Kind'
-      className='w-96 max-w-full'
+      className='w-64 max-w-full'
       items={KIND_ITEMS}
       tool={CUTOUT_ITEM}
       toggles={toggles}

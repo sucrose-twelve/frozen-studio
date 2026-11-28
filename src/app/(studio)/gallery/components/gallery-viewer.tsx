@@ -138,7 +138,7 @@ export function GalleryViewer({
                     {job.inputs.map((input) => (
                       <li
                         key={input.id}
-                        className='bg-surface-secondary size-16 overflow-hidden rounded-lg'>
+                        className='bg-surface-secondary size-16 overflow-hidden rounded-sm'>
                         <Image
                           src={input.url}
                           alt=''

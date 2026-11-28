@@ -19,7 +19,12 @@
   --glacier: #a3a3a3;
   --frost: #fafafa;
 
-  --radius: 0.625rem;
+  /**
+   * The few HeroUI parts that size a corner from `--radius` itself (tabs, tables, avatars). The named steps
+   * are pinned in `@theme inline` below.
+   */
+  --radius: 0.25rem;
+  --field-radius: 0.25rem;
 
   --background: var(--night);
   --foreground: var(--frost);
@@ -82,6 +87,22 @@
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
 
   --container-9xl: 110rem;
+
+  /**
+   * Every corner is Tailwind's `rounded-sm` (0.25rem). HeroUI declares its radius scale in `@theme inline`,
+   * so `rounded-3xl` compiles to `calc(var(--radius) * 3)` in the class itself and overriding the variables
+   * at runtime changes nothing. The steps are pinned here instead, after HeroUI's, so a button
+   * (`rounded-3xl`) or a toggle group's ends (`rounded-s-3xl`) come out `rounded-sm` too. `rounded-full`
+   * stays round, for dots and avatars.
+   */
+  --radius-xs: 0.125rem;
+  --radius-sm: 0.25rem;
+  --radius-md: 0.25rem;
+  --radius-lg: 0.25rem;
+  --radius-xl: 0.25rem;
+  --radius-2xl: 0.25rem;
+  --radius-3xl: 0.25rem;
+  --radius-4xl: 0.25rem;
 }
 
 @theme {

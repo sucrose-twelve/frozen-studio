@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "bun run --parallel start:dev worker",
-    "start:dev": "next dev --hostname localhost --port 8190",
-    "start:prod": "next start --hostname localhost --port 8190",
+    "start:dev": "next dev --hostname localhost --port 8448",
+    "start:prod": "next start --hostname localhost --port 8448",
     "build": "rm -rf .next && next build",
     "worker": "bun tests/worker.spec.ts",
     "drizzle:studio": "drizzle-kit studio --port=3444",

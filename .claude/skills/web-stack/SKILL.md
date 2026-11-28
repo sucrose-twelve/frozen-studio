@@ -77,14 +77,14 @@ in `node_modules/@heroui/styles/dist/components/`.
 
 ## Tools
 
-- `bun run dev` — the app on `http://localhost:8190` and the worker, together.
+- `bun run dev` — the app on `http://localhost:8448` and the worker, together.
   `bun run start:dev` / `bun run worker` run one of them. The worker has no watch mode:
   restart it after changing anything under `src/worker/` or `src/libs/comfy/`.
 - `launcher/Frozen.ps1` — what the owner's Desktop shortcut runs: ComfyUI, the app and the
   worker in one go, with a tray icon. It serves the **production build** (`start:prod`),
   rebuilding first when the code is newer than `.next/BUILD_ID`, so an edit does not show
   in a running Frozen: restart it, or work against a dev server (`-Dev`, or
-  `bun run dev`). If it is running (port 8190 answers and nobody started it in a
+  `bun run dev`). If it is running (port 8448 answers and nobody started it in a
   terminal), stop it with
   `powershell -ExecutionPolicy Bypass -File launcher/Frozen.ps1 -Quit` before starting
   your own servers or a build, and tell the owner you did. Its output is in `logs/`.

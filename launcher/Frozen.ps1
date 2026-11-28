@@ -3,7 +3,7 @@
 # One click starts everything Frozen needs and opens it in the browser:
 #
 #   - ComfyUI, headless (no Comfy Desktop window), unless it is already running
-#   - the app on http://localhost:8190, unless it is already running
+#   - the app on http://localhost:8448, unless it is already running
 #   - the queue worker, which also starts the voice, caption and chat engines when a job needs them
 #
 # The app runs as a production build (`start:prod`). The build is made here when there is none, or when the
@@ -39,7 +39,7 @@ $LogDir = Join-Path $Root 'logs'
 $StateFile = Join-Path $LogDir 'launcher.json'
 $IconFile = Join-Path $PSScriptRoot 'frozen.ico'
 # The port is the one `start:prod` and `start:dev` in package.json listen on
-$AppUrl = 'http://localhost:8190'
+$AppUrl = 'http://localhost:8448'
 
 # ---------- icon ----------
 

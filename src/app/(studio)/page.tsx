@@ -28,12 +28,13 @@ export default async function Studio({ searchParams }: NextSearchParams) {
   const job = selected ?? (recent[0] ? await readJob(recent[0].id) : null)
 
   return (
-    <div className='max-w-9xl mx-auto grid h-[calc(100svh-4rem)] grid-cols-[30rem_minmax(0,1fr)] gap-4 p-4'>
-      <StudioForms />
-      <section className='use-panel flex min-h-0 min-w-0 flex-col overflow-hidden'>
+    <div className='max-w-9xl border-x-separator mx-auto grid h-[calc(100svh-4rem)] grid-cols-[minmax(0,1fr)_30rem] border-x'>
+      <section className='bg-surface flex min-h-0 min-w-0 flex-col overflow-hidden'>
         <JobCanvas key={job?.id ?? "empty"} job={job} assetId={query.asset} />
         <RecentStrip jobs={recent} currentId={job?.id ?? null} />
       </section>
+
+      <StudioForms />
     </div>
   )
 }

@@ -16,6 +16,7 @@ import { useStore } from "@/hooks"
 import { cls } from "@/libs/utils"
 
 import { useStudioQuery } from "../hooks/use-studio-query"
+import { aspectOf } from "../utils"
 
 function RecentJob({
   job,
@@ -29,26 +30,30 @@ function RecentJob({
   const liveStatus = useStore((state) => state.jobs[job.id]?.status)
   const status = liveStatus ?? job.status
   const isActive = ACTIVE_JOB_STATUSES.includes(status)
+  // A job with a picture is as wide as the picture's shape at the strip's height; the rest are square
+  const cover = job.cover
+  const aspect = cover ? aspectOf(cover) : 1
 
   return (
-    <li>
+    <li className='shrink-0'>
       <button
         type='button'
         title={job.prompt || JOB_KIND_LABELS[job.kind]}
         aria-label={`${JOB_KIND_LABELS[job.kind]} job, ${JOB_STATUS_LABELS[status]}`}
         aria-current={isCurrent}
         onClick={() => onSelect(job.id)}
+        style={{ aspectRatio: aspect }}
         className={cls(
-          "bg-surface-secondary relative block size-16 overflow-hidden rounded-xl border-2 transition-colors",
+          "bg-surface-secondary relative block h-16 overflow-hidden rounded-sm border-2 transition-colors",
           isCurrent ? "border-accent" : "hover:border-glacier border-transparent"
         )}>
-        {job.cover ? (
+        {cover ? (
           <Image
-            src={job.cover.url}
+            src={cover.url}
             alt=''
-            width={job.cover.width}
-            height={job.cover.height}
-            sizes='64px'
+            width={cover.width}
+            height={cover.height}
+            sizes={`${Math.ceil(aspect * 64)}px`}
             quality={75}
             className={cls("size-full object-cover", isActive && "opacity-40")}
           />
@@ -71,11 +76,11 @@ function RecentJob({
             <AudioLines size={24} strokeWidth={1.5} />
           </span>
         ) : job.kind === "cutout" ? (
-          <span className='bg-night/70 text-frost absolute right-1 bottom-1 grid size-5 place-items-center rounded-full'>
+          <span className='bg-night/70 text-frost absolute right-1 bottom-1 grid size-5 place-items-center rounded-sm'>
             <Scissors size={11} strokeWidth={2} />
           </span>
         ) : job.kind === "caption" ? (
-          <span className='bg-night/70 text-frost absolute right-1 bottom-1 grid size-5 place-items-center rounded-full'>
+          <span className='bg-night/70 text-frost absolute right-1 bottom-1 grid size-5 place-items-center rounded-sm'>
             <ScanText size={11} strokeWidth={2} />
           </span>
         ) : null}
@@ -100,8 +105,8 @@ export function RecentStrip({
   if (jobs.length === 0) return null
 
   return (
-    <div className='border-separator border-t px-4 py-3'>
-      <ul className='flex min-w-0 flex-1 gap-2 overflow-x-auto py-0.5'>
+    <div className='border-t-separator border-t px-3 py-2'>
+      <ul className='flex min-w-0 flex-1 gap-x-1 overflow-x-auto py-0.5'>
         {jobs.map((job) => (
           <RecentJob
             key={job.id}

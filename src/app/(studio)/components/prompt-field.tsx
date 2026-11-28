@@ -65,7 +65,7 @@ export function PromptField({
         fullWidth
         rows={6}
         variant='secondary'
-        className='resize-y pr-12'
+        className='max-h-142 min-h-124 resize-y pr-12'
         name={name}
         value={value}
         disabled={disabled}
