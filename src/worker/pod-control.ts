@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process"
 import fs from "node:fs"
+import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 
@@ -38,6 +39,11 @@ const REMOTE_APP = "/opt/frozen-app"
  * several.
  */
 const BOOT_TIMEOUT_MS = 10 * 60_000
+/**
+ * How long a start keeps asking for a card while every one is taken, and how often.
+ */
+const RENT_WAIT_MS = 15 * 60_000
+const RENT_RETRY_MS = 60_000
 const SSH_TIMEOUT_MS = 3 * 60_000
 /**
  * start.sh unpacks the runtime (about a minute) and starts ComfyUI and the agent.
@@ -61,6 +67,10 @@ type Control = {
   error: string | null
   rented: Rented | null
   tunnel: ChildProcess | null
+  /**
+   * The last lines the tunnel printed, to say why it closed.
+   */
+  tunnelLog: string[]
   lastActiveAt: number
   starting: Promise<void> | null
   stopping: Promise<void> | null
@@ -76,6 +86,7 @@ const control: Control = {
   error: null,
   rented: null,
   tunnel: null,
+  tunnelLog: [],
   lastActiveAt: Date.now(),
   starting: null,
   stopping: null,
@@ -217,7 +228,38 @@ async function rentFirstFree(publicKey: string, volumeId: string) {
       refusals.push(`${gpuType}: ${error.message}`)
     }
   }
-  throw new Error(["No GPU is free right now.", ...refusals].join("\n"))
+  throw new NoGpuFreeError(["No GPU is free right now.", ...refusals].join("\n"))
+}
+
+/**
+ * None of the cards of `POD_GPU_TYPES` was free.
+ */
+class NoGpuFreeError extends Error {}
+
+/**
+ * `rentFirstFree`, tried again every minute while every card is taken: cards come free all the time, and a
+ * start the owner asked for (or the launcher did) should wait a while rather than fail at once.
+ *
+ * @throws {NoGpuFreeError} When none came free within `RENT_WAIT_MS`
+ */
+async function rentWhenFree(publicKey: string, volumeId: string) {
+  const deadline = Date.now() + RENT_WAIT_MS
+  while (true) {
+    try {
+      return await rentFirstFree(publicKey, volumeId)
+    } catch (error) {
+      if (!(error instanceof NoGpuFreeError) || Date.now() > deadline) throw error
+    }
+
+    const minutesLeft = Math.ceil((deadline - Date.now()) / 60_000)
+    setStep(`No GPU is free; trying again every minute (${minutesLeft} min more)`)
+    const retryAt = Date.now() + RENT_RETRY_MS
+    while (Date.now() < retryAt) {
+      if (control.isStartCanceled)
+        throw new StartCanceledError("Switched off while it started")
+      await delay(2_000)
+    }
+  }
 }
 
 async function waitUntilRunning(id: string) {
@@ -305,8 +347,31 @@ function tunnelPorts() {
   return [...new Set(ports)]
 }
 
+/**
+ * Makes sure nothing on this PC holds a port the tunnel needs, before a pod is paid for. A ComfyUI started
+ * here (by the launcher, or Comfy Desktop) on 8188 is the usual one: the tunnel can't listen there, and
+ * the worker would talk to it instead of the pod's.
+ *
+ * @throws {Error} Naming the port that is taken
+ */
+async function checkTunnelPorts() {
+  for (const port of tunnelPorts()) {
+    const isFree = await new Promise<boolean>((resolve) => {
+      const probe = net.createServer()
+      probe.once("error", () => resolve(false))
+      probe.listen(port, "127.0.0.1", () => probe.close(() => resolve(true)))
+    })
+    if (!isFree) {
+      throw new Error(
+        `Port ${port} is taken on this PC, so the tunnel can't use it. A ComfyUI or an engine running here? Stop it and start the pod again.`
+      )
+    }
+  }
+}
+
 function openTunnel(rented: Rented) {
   closeTunnel()
+  control.tunnelLog = []
 
   const forwards = tunnelPorts().flatMap((port) => [
     "-L",
@@ -328,8 +393,19 @@ function openTunnel(rented: Rented) {
     { stdio: ["ignore", "ignore", "pipe"], windowsHide: true }
   )
   tunnel.stderr.on("data", (chunk: Buffer) => {
-    const text = chunk.toString("utf8").trim()
-    if (text) logger(`Pod tunnel: ${text}`)
+    const lines = chunk
+      .toString("utf8")
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      // The header's status asks each service's port every beat, and one that isn't started yet on the pod
+      // refuses: ssh says so for every ask, which is no news
+      .filter(
+        (line) => line && !/open failed: connect failed: Connection refused/.test(line)
+      )
+    if (lines.length === 0) return
+
+    for (const line of lines) logger(`Pod tunnel: ${line}`)
+    control.tunnelLog = [...control.tunnelLog, ...lines].slice(-5)
   })
   tunnel.on("exit", () => {
     if (control.tunnel === tunnel) control.tunnel = null
@@ -346,6 +422,10 @@ async function waitForAgent() {
   const deadline = Date.now() + AGENT_TIMEOUT_MS
   while (Date.now() < deadline) {
     if (await checkPod()) return
+    // A tunnel that ended won't come back by waiting: say why it ended
+    if (!control.tunnel) {
+      throw new Error(["The tunnel to the pod closed.", ...control.tunnelLog].join("\n"))
+    }
     await delay(1_000)
   }
   throw new Error("The pod's agent doesn't answer through the tunnel")
@@ -379,8 +459,9 @@ async function runStart() {
   try {
     if (!POD.volumeId) throw new Error("No global volume is set (POD_VOLUME_ID)")
     const publicKey = fs.readFileSync(`${sshKeyPath()}.pub`, "utf8").trim()
+    await checkTunnelPorts()
 
-    const created = await rentFirstFree(publicKey, POD.volumeId)
+    const created = await rentWhenFree(publicKey, POD.volumeId)
     id = created.id
     await saveRentedId(id)
     logger(`Pod: rented ${id} (${created.gpu?.id ?? "GPU"}, $${created.cost}/h)`)

@@ -116,7 +116,9 @@ export const podSchema = z.object({
    */
   gpuTypes: z
     .string()
-    .default("NVIDIA L40S;NVIDIA RTX 6000 Ada Generation;NVIDIA L40;NVIDIA A40")
+    .default(
+      "NVIDIA L40S;NVIDIA RTX 6000 Ada Generation;NVIDIA L40;NVIDIA A40;NVIDIA RTX A6000"
+    )
     .transform((value) =>
       value
         .split(";")
@@ -129,10 +131,16 @@ export const podSchema = z.object({
    */
   minCudaVersion: z.string().default("13.2"),
   /**
-   * The pod's own disk: the unpacked runtime (21 GB), the copies of the voice and caption models (stage.sh) and the media of the session.
+   * The pod's own disk: the unpacked runtime (21 GB), the copies of the models (stage.sh: about 120 GB,
+   * since loading from the volume crawls) and the media of the session. It costs only while the pod runs.
    */
-  diskGb: z.string().transform(Number).default(80),
+  diskGb: z.string().transform(Number).default(200),
   idleMinutes: z.string().transform(Number).default(15),
+  /**
+   * Rent the pod as soon as the worker starts, rather than with the first job or the header's switch. The
+   * launcher sets it (`POD_START_NOW=1`) for the worker it starts; `bun run dev` leaves it off.
+   */
+  startNow: z.boolean().default(false),
   /**
    * The private key whose public half (`<key>.pub`) the pod is created with, for the tunnel.
    */

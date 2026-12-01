@@ -3,7 +3,9 @@
 #
 # 1. Unpacks the environments and programs setup.sh packed onto the global volume, when the pod's disk
 #    doesn't have them (it is wiped whenever the pod stops).
-# 2. Starts ComfyUI, with its models on the volume and its media folders on the pod's disk.
+# 2. Starts ComfyUI, with its media folders on the pod's disk. It looks for each model in the copy stage.sh
+#    makes on the pod's disk first, and on the volume while that copy isn't there yet (much slower to load
+#    from, see stage.sh).
 # 3. Starts the agent (agent.py), which runs the voice, caption and chat services when the worker asks.
 #
 # The background programs get no stdin, so the SSH session that ran this can close.
@@ -38,11 +40,10 @@ if [ ! -x "$RUNTIME/venv-comfy/bin/python" ]; then
   zstd -q -d -c "$VOLUME/runtime.tar.zst" | tar -C "$(dirname "$RUNTIME")" -xf -
 fi
 
-# Every model folder ComfyUI knows, all under one folder on the volume, laid out like ComfyUI's own models/
-cat >"$RUNTIME/extra_model_paths.yaml" <<EOF
-frozen:
-  base_path: $MODELS/comfyui
-  is_default: true
+# Every model folder ComfyUI knows, laid out like ComfyUI's own models/, twice: the copy on the pod's disk,
+# which ComfyUI searches first (is_default puts it at the front), and the volume
+model_folders() {
+  cat <<EOF
   checkpoints: checkpoints/
   clip: clip/
   clip_vision: clip_vision/
@@ -56,6 +57,14 @@ frozen:
   background_removal: background_removal/
   audio_encoders: audio_encoders/
 EOF
+}
+mkdir -p "$CACHE/comfyui"
+{
+  printf 'frozen_copy:\n  base_path: %s\n  is_default: true\n' "$CACHE/comfyui"
+  model_folders
+  printf 'frozen_volume:\n  base_path: %s\n' "$MODELS/comfyui"
+  model_folders
+} >"$RUNTIME/extra_model_paths.yaml"
 
 if ! is_answering "$COMFY_PORT" /system_stats; then
   echo "Starting ComfyUI"

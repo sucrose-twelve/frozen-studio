@@ -16,6 +16,10 @@
 # since it may be someone's, but is asked to drop its models. And a launcher that starts after one that
 # died stops what that one left behind first.
 #
+# With a GPU pod (POD_URL in .env) the engines run on the pod, not here: no ComfyUI is started (its port
+# carries the tunnel to the pod's), the worker rents the pod as it starts, and quitting lets the pod go
+# before the worker is ended, so nothing is left billing.
+#
 #   powershell -ExecutionPolicy Bypass -File launcher\Frozen.ps1                    start
 #   powershell -ExecutionPolicy Bypass -File launcher\Frozen.ps1 -Dev               start with the dev server
 #   powershell -ExecutionPolicy Bypass -File launcher\Frozen.ps1 -InstallShortcut   put "Frozen" on the Desktop
@@ -228,7 +232,8 @@ function Stop-Engines {
 # running, but asked to drop its models, so the VRAM comes back all the same. One that nobody owns any more
 # (the program that started it is gone) is stopped like the rest.
 function Clear-Comfy {
-    if ($script:started.ContainsKey('comfyui')) { return }
+    # Its port is the tunnel to the pod's, which goes with the worker
+    if ($isPodMode -or $script:started.ContainsKey('comfyui')) { return }
 
     $listener = Get-NetTCPConnection -LocalPort $comfyPort -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $listener) { return }
@@ -253,6 +258,16 @@ function Clear-Comfy {
         Invoke-WebRequest -Uri "$comfyUrl/free" -Method Post -ContentType 'application/json' `
             -Body '{"unload_models":true,"free_memory":true}' -UseBasicParsing -TimeoutSec 5 | Out-Null
     } catch {}
+}
+
+# Lets the GPU pod go (tests\pod-stop.spec.ts). Ending the worker on Windows kills it outright, so it never
+# gets to do this itself, and the pod would bill until someone noticed. A minute is far more than it takes.
+function Stop-Pod {
+    $stopper = Start-Process -FilePath $bun -ArgumentList @('tests/pod-stop.spec.ts') -WorkingDirectory $Root `
+        -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput (Join-Path $LogDir 'pod-stop.log') `
+        -RedirectStandardError (Join-Path $LogDir 'pod-stop.err.log')
+    if (-not $stopper.WaitForExit(60000)) { Stop-ProcessTree $stopper.Id }
 }
 
 # Starts a program without a window, its output going to logs\<name>.log (and <name>.err.log).
@@ -305,6 +320,7 @@ if (-not $mutex.WaitOne(0)) {
 $settings = Read-DotEnv
 $comfyUrl = if ($settings['COMFY_URL']) { $settings['COMFY_URL'].TrimEnd('/') } else { 'http://127.0.0.1:8188' }
 $comfyPort = ([uri]$comfyUrl).Port
+$isPodMode = [bool]$settings['POD_URL']
 
 $bun = (Get-Command bun -ErrorAction SilentlyContinue).Source
 if (-not $bun) {
@@ -334,7 +350,7 @@ if ((Stop-Orphans) -gt 0) {
 
 # ---------- ComfyUI ----------
 
-if (-not (Test-Url "$comfyUrl/system_stats")) {
+if (-not $isPodMode -and -not (Test-Url "$comfyUrl/system_stats")) {
     # Comfy Desktop's own configuration says where ComfyUI is installed and where its models are, so the
     # headless server sees exactly what the desktop app would.
     try {
@@ -406,7 +422,12 @@ if (-not (Test-Url $AppUrl)) {
         Start-App 'start:prod'
     }
 }
-# A second worker refuses to run while one is alive, so starting it is always safe
+# A second worker refuses to run while one is alive, so starting it is always safe. With a pod it rents
+# one at once, so the engines are up by the time the first job comes
+if ($isPodMode) {
+    $env:POD_START_NOW = '1'
+    $script:notes += 'The GPU pod is starting; it is ready in a few minutes.'
+}
 $script:started['worker'] = Start-Hidden 'worker' $bun @('run', 'worker') $Root
 $script:workerStartedAt = Get-Date
 Save-State
@@ -431,6 +452,9 @@ if (-not $startsApp -and -not $script:started.ContainsKey('comfyui')) {
 #
 # Every step is tried on its own: one that fails must not keep the others from running.
 function Stop-Everything {
+    if ($isPodMode) {
+        try { Stop-Pod } catch {}
+    }
     foreach ($name in @('worker', 'app', 'build', 'comfyui')) {
         try {
             if ($script:started.ContainsKey($name)) { Stop-Tree $script:started[$name] }

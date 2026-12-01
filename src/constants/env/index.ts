@@ -89,6 +89,7 @@ export const POD = podSchema.parse({
   minCudaVersion: process.env.POD_MIN_CUDA || undefined,
   diskGb: process.env.POD_DISK_GB || undefined,
   idleMinutes: process.env.POD_IDLE_MINUTES || undefined,
+  startNow: process.env.POD_START_NOW === "1",
   sshKey: process.env.POD_SSH_KEY || undefined
 })
 

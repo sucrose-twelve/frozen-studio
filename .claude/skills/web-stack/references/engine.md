@@ -551,13 +551,22 @@ llama-server.
   the models live too; `pod/start.sh` unpacks them and starts ComfyUI and the agent. The
   volume can't hold a runnable environment (no permission bits) and can't rename
   atomically, hence the archive and its `runtime.ok` marker.
-- **Loading from the volume is slow when it is scattered.** The volume (a FUSE mount of
-  object storage, no page cache) reads a file end to end at about 350 MB/s, but a PyTorch
-  load's scattered reads crawl: VoxCPM2 took 110 s. `pod/stage.sh` copies the voice and
-  caption models to the pod's disk in the background (about 80 s for both), and the agent
-  starts those services on the copy once it is whole. llama-server reads its GGUF in order
-  (22 GB in 79 s) and stays on the volume. ComfyUI's models (96 GB) stay there too: the
-  first MOSS-Image job after a start took 280 s, the next 27 s.
+- **Models load from a copy on the pod's disk.** The volume (a FUSE mount of object
+  storage, no page cache) copies a file at about 350 MB/s, but a model load's many small
+  reads crawl: VoxCPM2 took 110 s, and ComfyUI read an 18 GB text encoder at 40 MB/s (over
+  5 minutes; `--disable-mmap` didn't help). `pod/stage.sh` copies the models to the pod's
+  disk in the background after every start, everything, in the order it is most likely
+  wanted: ComfyUI's image files (models, encoders, VAEs, LoRAs, BiRefNet), the voice
+  folder, the caption folder, then ComfyUI's video files (LTX 2.5, its Gemma encoder).
+  ComfyUI's files go one by one, each renamed into place when whole, and its
+  `extra_model_paths.yaml` (written by `start.sh`) lists the copy before the volume, so it
+  takes each file from the disk as soon as it is there; the agent starts the voice and
+  caption services on their copy once it is whole (`.complete`). A job that comes first
+  still runs, from the volume, only slower. Copying everything takes about 8 minutes on an
+  L40S; the first MOSS-Image job from the copy took 36 s. llama-server reads its GGUF in
+  large blocks (22 GB in 79 s) and stays on the volume. That is why `POD_DISK_GB` is 200.
+  Copying only what a job asks for, when it asks, would make that job wait for the copy
+  instead; the whole set costs nothing but disk while the pod runs.
 - **Versions match the PC's** (pinned in `setup.sh`), so a job does the same on both.
 - sd.cpp stays on the PC.
 
@@ -572,16 +581,24 @@ through Runpod's v2 API (`worker/runpod.ts`) and the `ssh` on the PATH:
   stdin, written by the pod's Python); run `start.sh`; open the tunnel; wait for the
   agent. Any failure lets the pod go, so a broken start never keeps billing. Concurrent
   callers share one start.
+- **Before renting, the tunnel's ports must be free here** (`checkTunnelPorts`). A ComfyUI
+  on this PC holds 8188; the tunnel then can't listen, and two pods were rented and let go
+  before this check existed.
+- **When every card is taken** (`NoGpuFreeError`), the start asks again every minute for
+  up to 15 minutes (`rentWhenFree`); Runpod's 48 GB cards run out often.
 - **Off means terminated**, not stopped: a stopped pod stays bound to its machine and may
   not get its GPU back, and nothing on its disk is worth keeping. The next start rents a
   new one anywhere a card is free.
 - **What starts it**: the header's switch (`PodSwitch`, `switchPod` →
-  `{ type: "pod", action }` on `frozen:control`), and any job but an sd.cpp one, which
-  waits as `queued` with "Starting the GPU pod" while it comes up (`runsOnPod`).
+  `{ type: "pod", action }` on `frozen:control`), any job but an sd.cpp one, which waits
+  as `queued` with "Starting the GPU pod" while it comes up (`runsOnPod`), and the
+  launcher: with `POD_URL` in `.env` it starts no local ComfyUI and runs the worker with
+  `POD_START_NOW=1`, which rents one at once (`bun run dev` doesn't).
 - **What stops it**: the switch (also while it starts: the start stops at its next step),
   `POD_IDLE_MINUTES` with no job running or queued (`tendPod`, on every status beat, which
   also reopens a dropped tunnel), and the worker exiting: nobody would be left to let it
-  go.
+  go. The launcher's Quit ends the worker outright (no signal on Windows), so it runs
+  `tests/pod-stop.spec.ts` first, which terminates the pod named in `frozen:pod`.
 - **A restarted worker picks the pod up again** (`resumePod`): its id is in `frozen:pod`.
 - **The forms keep the pod's models while it is off**: they are kept in
   `frozen:pod-models` whenever the pod is up, and read back on the next worker start.

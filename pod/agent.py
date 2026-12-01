@@ -120,20 +120,31 @@ def read_ram():
 
     The container's own limit when cgroups give one (v2, then v1). Without one, /proc/meminfo, which on a pod
     is the whole host's memory.
+
+    A cgroup's usage counts the page cache, which stage.sh's copies fill to the brim (48 of 50 GB, with 0.6
+    GB in programs). Its inactive part is given back the moment a program needs it, so it is left out, as
+    `docker stats` does.
     """
     limits = [
-        ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"),
-        ("/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.usage_in_bytes"),
+        ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current", "/sys/fs/cgroup/memory.stat", "inactive_file"),
+        (
+            "/sys/fs/cgroup/memory/memory.limit_in_bytes",
+            "/sys/fs/cgroup/memory/memory.usage_in_bytes",
+            "/sys/fs/cgroup/memory/memory.stat",
+            "total_inactive_file",
+        ),
     ]
-    for limit_file, usage_file in limits:
+    for limit_file, usage_file, stat_file, inactive_key in limits:
         try:
             limit = Path(limit_file).read_text().strip()
             usage = int(Path(usage_file).read_text().strip())
+            stats = dict(line.split() for line in Path(stat_file).read_text().splitlines() if line.strip())
         except (OSError, ValueError):
             continue
         # "max", or a v1 limit near 2^63: no limit was set
         if limit.isdigit() and int(limit) < 2**60:
-            return {"used": usage, "total": int(limit)}
+            inactive = int(stats.get(inactive_key, 0))
+            return {"used": max(usage - inactive, 0), "total": int(limit)}
 
     info = {}
     for line in Path("/proc/meminfo").read_text().splitlines():
