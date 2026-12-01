@@ -93,6 +93,53 @@ export const sdCppSchema = z.object({
 })
 
 /**
+ * A GPU machine somewhere else (a Runpod pod) that runs the engines instead of this one: ComfyUI, the voice
+ * and caption services and llama-server, reached through an SSH tunnel on the same ports as when they run
+ * here. `url` is its agent (`pod/agent.py`), which starts and stops the services there, lists their models
+ * and moves media files both ways. Left empty, everything runs on this machine.
+ */
+export const podSchema = z.object({
+  url: z.url().optional(),
+  /**
+   * With a Runpod API key the worker rents the pod itself: the header's switch starts and stops it, a job
+   * queued while it is off starts it, and it is let go after `idleMinutes` with nothing to do. Without one
+   * the pod and its tunnel are the owner's to run.
+   */
+  apiKey: z.string().optional(),
+  /**
+   * The global volume with the models and the packed runtime (`pod/setup.sh`), mounted at `volumePath`.
+   */
+  volumeId: z.string().optional(),
+  volumePath: z.string().default("/workspace_global"),
+  /**
+   * The cards to try, in order, until one is free: 48 GB ones, Ada (FP8) first.
+   */
+  gpuTypes: z
+    .string()
+    .default("NVIDIA L40S;NVIDIA RTX 6000 Ada Generation;NVIDIA L40;NVIDIA A40")
+    .transform((value) =>
+      value
+        .split(";")
+        .map((name) => name.trim())
+        .filter(Boolean)
+    ),
+  image: z.string().default("runpod/pytorch:2.2.0-cu1320-torch280-ubuntu2404"),
+  /**
+   * The image is built on CUDA 13.2 and won't start on a host whose driver is older.
+   */
+  minCudaVersion: z.string().default("13.2"),
+  /**
+   * The pod's own disk: the unpacked runtime (21 GB), the copies of the voice and caption models (stage.sh) and the media of the session.
+   */
+  diskGb: z.string().transform(Number).default(80),
+  idleMinutes: z.string().transform(Number).default(15),
+  /**
+   * The private key whose public half (`<key>.pub`) the pod is created with, for the tunnel.
+   */
+  sshKey: z.string().optional()
+})
+
+/**
  * Where the ComfyUI engine listens and where it keeps its files. The directories must be the ones ComfyUI
  * was started with (`--input-directory` / `--output-directory`): the worker hands it paths relative to them,
  * and the app reads the same files from disk.

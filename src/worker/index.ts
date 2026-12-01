@@ -13,7 +13,8 @@ import {
   startEngineMonitor,
   waitForComfy
 } from "./engine"
-import { processJob, runsOnComfy, type RunControl } from "./process"
+import { isPodManaged, resumePod, startPod, stopPod } from "./pod-control"
+import { processJob, runsOnComfy, runsOnPod, type RunControl } from "./process"
 import { stopSdCpp } from "./sdcpp"
 import { stopServices } from "./service"
 
@@ -80,6 +81,22 @@ async function runJob(jobId: string) {
   let job = await readJob(jobId)
   if (job?.status !== "queued") return
 
+  if (isPodManaged && runsOnPod(job.params)) {
+    const report = (label: string) =>
+      void publishEvent({ type: "progress", id: jobId, label, value: 0, max: 0 })
+    report("Starting the GPU pod (a few minutes)")
+    try {
+      await startPod()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      await finishJob(jobId, "failed", `The GPU pod didn't start: ${message}`)
+      return
+    }
+
+    job = await readJob(jobId)
+    if (job?.status !== "queued") return
+  }
+
   if (runsOnComfy(job.params)) {
     await waitForComfy(
       () =>
@@ -129,8 +146,16 @@ async function runJob(jobId: string) {
 
 async function handleControl(message: string) {
   const control = JSON.parse(message) as Engine.Control
-  if (control.type !== "cancel" || current?.jobId !== control.id) return
 
+  if (control.type === "pod") {
+    if (!isPodManaged) return
+    // A start that fails says why in the pod's status; there is no job to fail
+    if (control.action === "start") await startPod().catch(() => undefined)
+    else await stopPod()
+    return
+  }
+
+  if (current?.jobId !== control.id) return
   current.isCanceled = true
   await current.cancel?.()
 }
@@ -150,6 +175,8 @@ export async function startWorker() {
 
   connectComfySocket()
   const stopMonitor = startEngineMonitor()
+  // In the background: jobs wait for it through startPod if it is still connecting
+  void resumePod().catch((error: Error) => logger(`Pod: ${error.message}`))
 
   const controlClient = await redisDedicated()
   await controlClient.subscribe(REDIS_KEYS.control, (message) => {
@@ -170,8 +197,10 @@ export async function startWorker() {
       await current.cancel?.().catch(() => undefined)
       await finishJob(current.jobId, "failed", STOPPED_MESSAGE).catch(() => undefined)
     }
-    stopServices()
+    await stopServices()
     stopSdCpp()
+    // Nobody would be left to let the pod go once it is idle, and it bills by the second
+    if (isPodManaged) await stopPod().catch(() => undefined)
 
     const client = await redis()
     await client.del(REDIS_KEYS.engine).catch(() => undefined)

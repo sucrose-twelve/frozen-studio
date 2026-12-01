@@ -5,6 +5,16 @@ import path from "node:path"
 import { freeComfyMemory, isComfyOnline } from "@/libs/comfy/client"
 import { logger } from "@/libs/logger"
 
+import {
+  isPodMode,
+  podModels,
+  readPodServiceLog,
+  startPodService,
+  stopPodService,
+  type ModelFolder,
+  type PodServiceName
+} from "./pod"
+
 type ServiceOptions = {
   /**
    * What the engine is called in logs and errors, lower case: "voice", "caption".
@@ -29,6 +39,11 @@ type ServiceOptions = {
    * True when left out.
    */
   onGpu?: boolean
+  /**
+   * What the pod's agent calls it, and the options it starts it with there. In pod mode the agent runs the
+   * service with folders of its own, so `python`, `script` and `args` are not used.
+   */
+  pod: { name: PodServiceName; options?: Record<string, unknown> }
 }
 
 /**
@@ -56,7 +71,7 @@ export type GpuService = {
    * let go nor clears the card for it.
    */
   onGpu: boolean
-  stop: () => void
+  stop: () => Promise<void>
   /**
    * Has the model let go of its VRAM.
    *
@@ -109,9 +124,10 @@ export function createPythonService(options: ServiceOptions): PythonService {
    *
    * On Windows the environment's `python.exe` is a small launcher that runs the real interpreter as its
    * child, so killing it alone would leave the interpreter behind with the model in VRAM. `taskkill /T`
-   * takes the whole tree.
+   * takes the whole tree. On a pod its agent does the stopping.
    */
-  function stop() {
+  async function stop() {
+    if (isPodMode) return stopPodService(options.pod.name)
     if (!child) return
 
     if (process.platform === "win32" && child.pid) {
@@ -132,6 +148,7 @@ export function createPythonService(options: ServiceOptions): PythonService {
    */
   async function start() {
     if (await readHealth()) return
+    if (isPodMode) return startOnPod()
 
     recentOutput = []
     const started = spawn(
@@ -174,9 +191,37 @@ export function createPythonService(options: ServiceOptions): PythonService {
       await delay(300)
     }
 
-    stop()
+    await stop()
     throw new Error(
       [`The ${options.name} engine didn't start.`, ...recentOutput]
+        .join("\n")
+        .slice(0, 2_000)
+    )
+  }
+
+  /**
+   * `start` on a pod: its agent starts the process, and the service answers through the tunnel on the same
+   * port as it would here.
+   */
+  async function startOnPod() {
+    await startPodService(options.pod.name, {
+      ...options.pod.options,
+      port: options.port
+    })
+
+    const deadline = Date.now() + START_TIMEOUT_MS
+    while (Date.now() < deadline) {
+      if (await readHealth()) {
+        logger(`The ${options.name} engine started on the pod`)
+        return
+      }
+      await delay(500)
+    }
+
+    const log = await readPodServiceLog(options.pod.name)
+    await stop()
+    throw new Error(
+      [`The ${options.name} engine didn't start on the pod.`, ...log]
         .join("\n")
         .slice(0, 2_000)
     )
@@ -268,29 +313,52 @@ export function describeServices() {
 
 /**
  * The models a service can run, by name: the folders beside its default model (that one included) which
- * `isModel` accepts, the default first so a form starts on it.
+ * `isModel` accepts, the default first so a form starts on it. In pod mode the folders are the pod's, as its
+ * agent listed them; `isInstalledHere` is only asked otherwise.
  *
  * A service is started with that parent folder as its `--models-root`, and each request names the folder to
  * load.
  *
- * @param defaultDir - The default model's folder, from the environment
- * @param isModel - Whether a folder holds a model this service can load
+ * @param defaultDir - The default model's folder, from the environment. Its name is the default on a pod too
+ * @param podList - Which of the pod's lists this service reads
+ * @param isInstalledHere - Whether the service's program and environment are on this machine
+ * @param isModel - Whether a folder holds a model this service can load, from the names directly inside it
  */
-export function findModelFolders(
-  defaultDir: string,
-  isModel: (folder: string) => boolean
-) {
-  const root = path.dirname(path.resolve(defaultDir))
-  const preferred = path.basename(path.resolve(defaultDir))
+export function findModelFolders(options: {
+  defaultDir: string
+  podList: "voice" | "caption"
+  isInstalledHere: () => boolean
+  isModel: (folder: ModelFolder) => boolean
+}) {
+  const preferred = path.basename(path.resolve(options.defaultDir))
+  const folders: ModelFolder[] = isPodMode
+    ? (podModels()?.[options.podList] ?? [])
+    : options.isInstalledHere()
+      ? listModelFolders(path.dirname(path.resolve(options.defaultDir)))
+      : []
+
+  return folders
+    .filter(options.isModel)
+    .map((folder) => folder.name)
+    .sort(
+      (a, b) => Number(b === preferred) - Number(a === preferred) || a.localeCompare(b)
+    )
+}
+
+/**
+ * The folders in `root` with the names directly inside each: the same shape the pod's agent lists its
+ * models in (`PodModels`).
+ */
+function listModelFolders(root: string): ModelFolder[] {
   if (!fs.existsSync(root)) return []
 
   return fs
     .readdirSync(root, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && isModel(path.join(root, entry.name)))
-    .map((entry) => entry.name)
-    .sort(
-      (a, b) => Number(b === preferred) - Number(a === preferred) || a.localeCompare(b)
-    )
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => ({
+      name: entry.name,
+      files: fs.readdirSync(path.join(root, entry.name))
+    }))
 }
 
 /**
@@ -319,6 +387,6 @@ export async function claimGpu(user: GpuService | "comfy" | null) {
 /**
  * Stops every service the worker started. Called when the worker exits.
  */
-export function stopServices() {
-  for (const service of services) service.stop()
+export async function stopServices() {
+  await Promise.all(services.map((service) => service.stop()))
 }

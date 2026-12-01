@@ -5,6 +5,13 @@ import path from "node:path"
 import { CHAT } from "@/constants/env"
 import { logger } from "@/libs/logger"
 
+import {
+  isPodMode,
+  podModels,
+  readPodServiceLog,
+  startPodService,
+  stopPodService
+} from "./pod"
 import { registerService } from "./service"
 
 /**
@@ -64,10 +71,15 @@ let recentOutput: string[] = []
  */
 export function findChatModels() {
   const folder = path.resolve(CHAT.modelDir)
-  if (!fs.existsSync(path.resolve(CHAT.server)) || !fs.existsSync(folder)) return []
+  const isInstalledHere =
+    fs.existsSync(path.resolve(CHAT.server)) && fs.existsSync(folder)
+  const files = isPodMode
+    ? (podModels()?.chat ?? [])
+    : isInstalledHere
+      ? fs.readdirSync(folder)
+      : []
 
-  return fs
-    .readdirSync(folder)
+  return files
     .filter((name) => /\.gguf$/i.test(name) && !/^mmproj/i.test(name))
     .sort((a, b) => a.localeCompare(b))
 }
@@ -132,9 +144,11 @@ function isLlamaServer(pid: number) {
 
 /**
  * Stops the server, the one this worker started or one a killed worker left behind. Its model leaves VRAM
- * with it; starting again reads it back from disk.
+ * with it; starting again reads it back from disk. On a pod its agent does the stopping.
  */
-function stop() {
+async function stop() {
+  if (isPodMode) return stopPodService("chat")
+
   if (child?.pid) killTree(child.pid)
   child = null
 
@@ -155,8 +169,9 @@ function stop() {
 async function start(model: string, onLoading: () => void) {
   if ((await readHealth()) === "ok" && (await readLoadedModel()) === model) return
 
-  stop()
+  await stop()
   onLoading()
+  if (isPodMode) return startOnPod(model)
 
   const modelPath = path.resolve(CHAT.modelDir, model)
   if (!fs.existsSync(modelPath))
@@ -209,7 +224,7 @@ async function start(model: string, onLoading: () => void) {
     await delay(500)
   }
 
-  stop()
+  await stop()
   throw new Error(
     [`The chat engine didn't start with ${model}.`, ...recentOutput]
       .join("\n")
@@ -217,9 +232,34 @@ async function start(model: string, onLoading: () => void) {
   )
 }
 
+/**
+ * `start` on a pod: its agent runs llama-server with the model and the same settings as here, and the
+ * server answers through the tunnel on the same port.
+ */
+async function startOnPod(model: string) {
+  await startPodService("chat", { model, context: CHAT.context, port: CHAT.port })
+
+  const deadline = Date.now() + LOAD_TIMEOUT_MS
+  while (Date.now() < deadline) {
+    if ((await readHealth()) === "ok") {
+      logger(`The chat engine started on the pod with ${model}`)
+      return
+    }
+    await delay(500)
+  }
+
+  const log = await readPodServiceLog("chat")
+  await stop()
+  throw new Error(
+    [`The chat engine didn't start on the pod with ${model}.`, ...log]
+      .join("\n")
+      .slice(0, 2_000)
+  )
+}
+
 async function unload() {
   const isUp = child !== null || (await readHealth()) !== null
-  stop()
+  await stop()
   return isUp
 }
 

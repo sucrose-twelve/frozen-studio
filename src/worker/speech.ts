@@ -1,5 +1,4 @@
 import fs from "node:fs"
-import path from "node:path"
 
 import { eq } from "drizzle-orm"
 
@@ -9,7 +8,6 @@ import {
   SPEECH_MAX_LINE_LENGTH,
   SPEECH_SAMPLE_TEXT
 } from "@/constants"
-import { COMFY } from "@/constants/env"
 import { db, schema } from "@/drizzle"
 import { dialogueOf, fillNames, isJapanese, speechLines } from "@/libs/chat"
 import { chatFormat, formatPrompt, translationSystemText } from "@/libs/chat-prompt"
@@ -177,21 +175,22 @@ export async function runSpeechJob(
           .where(eq(schema.assets.id, character.voice.sampleAssetId))
           .limit(1)
       : []
-  const reference = sample ? assetFilePath(sample) : null
+  const samplePath = sample ? assetFilePath(sample) : null
 
   const relativePath = `${MEDIA_FOLDER}/${job.id}/speech.wav`
-  const file = path.resolve(COMFY.outputDir, relativePath)
   await speakToFile({
     model: params.model,
     lines: speechLines(text, SPEECH_MAX_LINE_LENGTH),
     description: params.description,
     seed: params.seed,
-    reference: reference && fs.existsSync(reference) ? reference : null,
-    file,
+    reference: sample && samplePath && fs.existsSync(samplePath) ? sample : null,
+    relativePath,
     control,
     report
   })
 
+  const file = assetFilePath({ root: "output", path: relativePath })
+  if (!file) throw new Error(`A media path leaves its folder: ${relativePath}`)
   const stats = await fs.promises.stat(file)
   const [asset] = await db
     .insert(schema.assets)

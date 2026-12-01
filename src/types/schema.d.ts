@@ -334,6 +334,10 @@ declare namespace Engine {
     vramUsers: VramUser[]
     services: Service[]
     memory: Memory
+    /**
+     * The GPU pod the worker manages, or `null` when it doesn't manage one.
+     */
+    pod: Pod | null
     runningJobId: string | null
     queued: number
     updatedAt: number
@@ -378,7 +382,40 @@ declare namespace Engine {
     | { type: "chat"; id: string; messageId: string; text: string }
 
   /**
-   * What the app tells the worker over Redis.
+   * What the app tells the worker over Redis: stop a job, or switch the GPU pod on or off.
    */
-  export type Control = { type: "cancel"; id: string }
+  export type Control =
+    { type: "cancel"; id: string } | { type: "pod"; action: "start" | "stop" }
+
+  /**
+   * Where the rented GPU pod is in its life. `off` means none is rented (nothing is billed for compute).
+   */
+  export type PodState = "off" | "starting" | "on" | "stopping"
+
+  /**
+   * The GPU pod as the header's switch shows it. Only in the status when the worker manages a pod
+   * (`RUNPOD_API_KEY` is set).
+   */
+  export type Pod = {
+    state: PodState
+    /**
+     * What it is doing while it starts or stops ("Renting a GPU"), or `null`.
+     */
+    step: string | null
+    /**
+     * Why the last start failed, until the next one.
+     */
+    error: string | null
+    /**
+     * The card it got and what it costs, while one is rented.
+     */
+    gpu: string | null
+    costPerHour: number | null
+    /**
+     * When it was rented, and when it switches itself off if nothing happens before then (epoch ms).
+     */
+    startedAt: number | null
+    idleOffAt: number | null
+    idleMinutes: number
+  }
 }

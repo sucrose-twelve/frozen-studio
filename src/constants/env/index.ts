@@ -7,6 +7,7 @@ import {
   comfySchema,
   dbSchema,
   envSchema,
+  podSchema,
   redisSchema,
   sdCppSchema,
   ttsSchema
@@ -22,6 +23,7 @@ export type TtsSchema = z.infer<typeof ttsSchema>
 export type CaptionSchema = z.infer<typeof captionSchema>
 export type ChatSchema = z.infer<typeof chatSchema>
 export type SdCppSchema = z.infer<typeof sdCppSchema>
+export type PodSchema = z.infer<typeof podSchema>
 
 export const ENV = envSchema.parse({
   APP_MODE: process.env.NODE_ENV ?? process.env.NEXT_PUBLIC_APP_MODE,
@@ -74,6 +76,20 @@ export const CHAT = chatSchema.parse({
 export const SDCPP = sdCppSchema.parse({
   cli: process.env.SDCPP_CLI,
   modelDirs: process.env.SDCPP_MODEL_DIRS
+})
+
+// An empty value in .env means "not set", not a malformed value
+export const POD = podSchema.parse({
+  url: process.env.POD_URL || undefined,
+  apiKey: process.env.RUNPOD_API_KEY || undefined,
+  volumeId: process.env.POD_VOLUME_ID || undefined,
+  volumePath: process.env.POD_VOLUME_PATH || undefined,
+  gpuTypes: process.env.POD_GPU_TYPES || undefined,
+  image: process.env.POD_IMAGE || undefined,
+  minCudaVersion: process.env.POD_MIN_CUDA || undefined,
+  diskGb: process.env.POD_DISK_GB || undefined,
+  idleMinutes: process.env.POD_IDLE_MINUTES || undefined,
+  sshKey: process.env.POD_SSH_KEY || undefined
 })
 
 export const DATABASE_URL = `postgresql://${DB.user}:${DB.password}@${DB.host}:${DB.port}/${DB.name}`

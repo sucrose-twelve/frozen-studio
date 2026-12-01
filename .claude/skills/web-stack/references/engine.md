@@ -524,6 +524,70 @@ with (`COMFY_INPUT_DIR`, `COMFY_OUTPUT_DIR`), inside a `frozen/` subfolder
   jobs may use them.
 - The voice service only writes under the folder it was started with (`--output-root`).
 
+## Engines on a pod
+
+The engines can run on a rented GPU machine (a Runpod pod) instead of the PC: set
+`POD_URL` (`isPodMode` in `worker/pod.ts`). The app, Postgres, Redis, the worker and every
+media file stay on the PC; the pod runs ComfyUI, the voice and caption services and
+llama-server.
+
+- **One SSH tunnel carries everything**, on the same ports as when the engines run here
+  (`COMFY_URL`, `TTS_PORT`, `CAPTION_PORT`, `CHAT_PORT`), plus the pod's **agent**
+  (`pod/agent.py`, port 8195). Nothing listens on the pod's public side: Frozen has no
+  sign-in.
+- **The agent does what the worker can't do from here**: starts and stops the services
+  (`startPodService` / `stopPodService`, called from `createPythonService` and
+  `worker/llama.ts`), lists their models (`/models`, read into `findModelFolders` and
+  `findChatModels` with the same checks as on the PC), reports the pod's RAM and VRAM for
+  the header, and moves media files.
+- **Files cross at the same relative paths.** Before a job, `sendEngineFile` puts its
+  inputs (references, a caption's image, a voice sample) in the pod's input or output
+  folder; an engine is handed `engineFilePath`, the path on the pod; after it,
+  `fetchEngineFile` brings each result into `COMFY_OUTPUT_DIR` here, where the app serves
+  it as usual. Off a pod both are no-ops and `engineFilePath` is the local path. The pod's
+  copies are a cache: deleting a job deletes the files here only.
+- **The pod's disk is wiped when it stops.** `pod/setup.sh` builds the environments and
+  programs once and packs them onto the global volume (`/workspace_global/frozen`), where
+  the models live too; `pod/start.sh` unpacks them and starts ComfyUI and the agent. The
+  volume can't hold a runnable environment (no permission bits) and can't rename
+  atomically, hence the archive and its `runtime.ok` marker.
+- **Loading from the volume is slow when it is scattered.** The volume (a FUSE mount of
+  object storage, no page cache) reads a file end to end at about 350 MB/s, but a PyTorch
+  load's scattered reads crawl: VoxCPM2 took 110 s. `pod/stage.sh` copies the voice and
+  caption models to the pod's disk in the background (about 80 s for both), and the agent
+  starts those services on the copy once it is whole. llama-server reads its GGUF in order
+  (22 GB in 79 s) and stays on the volume. ComfyUI's models (96 GB) stay there too: the
+  first MOSS-Image job after a start took 280 s, the next 27 s.
+- **Versions match the PC's** (pinned in `setup.sh`), so a job does the same on both.
+- sd.cpp stays on the PC.
+
+### The worker rents the pod
+
+With `RUNPOD_API_KEY` set (`isPodManaged`), `worker/pod-control.ts` owns the pod's life,
+through Runpod's v2 API (`worker/runpod.ts`) and the `ssh` on the PATH:
+
+- **Start** (`startPod`): rent the first free card of `POD_GPU_TYPES` (a 4xx on create
+  means "not free"; the next is tried) with the global volume mounted, SSH only, and the
+  `.pub` of `POD_SSH_KEY` as its key; wait for it to run; copy `APP_FILES` over (JSON on
+  stdin, written by the pod's Python); run `start.sh`; open the tunnel; wait for the
+  agent. Any failure lets the pod go, so a broken start never keeps billing. Concurrent
+  callers share one start.
+- **Off means terminated**, not stopped: a stopped pod stays bound to its machine and may
+  not get its GPU back, and nothing on its disk is worth keeping. The next start rents a
+  new one anywhere a card is free.
+- **What starts it**: the header's switch (`PodSwitch`, `switchPod` →
+  `{ type: "pod", action }` on `frozen:control`), and any job but an sd.cpp one, which
+  waits as `queued` with "Starting the GPU pod" while it comes up (`runsOnPod`).
+- **What stops it**: the switch (also while it starts: the start stops at its next step),
+  `POD_IDLE_MINUTES` with no job running or queued (`tendPod`, on every status beat, which
+  also reopens a dropped tunnel), and the worker exiting: nobody would be left to let it
+  go.
+- **A restarted worker picks the pod up again** (`resumePod`): its id is in `frozen:pod`.
+- **The forms keep the pod's models while it is off**: they are kept in
+  `frozen:pod-models` whenever the pod is up, and read back on the next worker start.
+- Each pod's host key is trusted on first use and kept in a file of its own in the temp
+  folder (`knownHostsFile`), since a new pod can come up on an address an old one had.
+
 ## The GPU
 
 - The worker reports which other programs hold VRAM (`worker/gpu.ts`, a Windows

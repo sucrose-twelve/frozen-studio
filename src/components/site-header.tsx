@@ -6,6 +6,7 @@ import { APP_NAME } from "@/constants"
 import { EngineStatus } from "./engine-status"
 import { HeaderNav } from "./header-nav"
 import { MemoryStatus } from "./memory-status"
+import { PodSwitch } from "./pod-switch"
 
 /**
  * The bar across the top of every page: brand, the sections, and the engine's status.
@@ -34,6 +35,7 @@ export function SiteHeader() {
         <HeaderNav />
 
         <div className='ml-auto flex items-center gap-3'>
+          <PodSwitch />
           <MemoryStatus />
           <EngineStatus />
         </div>

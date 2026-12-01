@@ -115,6 +115,9 @@ The header keeps the two apart:
   VRAM. Pressing it opens a `Popover` listing the worker and every `Engine.Service` the
   worker reported (ComfyUI, Postgres, Redis, the Python services). A Python service that
   isn't running is "Starts when needed", not offline.
+- `PodSwitch` comes first, only while the worker rents a GPU pod (`Engine.Status.pod`): a
+  chip with the pod's state and card, and a `Popover` with its cost, how long it has run,
+  when it switches itself off, the last start's error, and Start / Switch off.
 - `MemoryStatus` sits beside it: RAM and VRAM as used/total, the used figure amber past
   75% and red past 90%, and used and free in a `Tooltip`. The worker reads them each beat
   (`worker/memory.ts`: `os` for RAM, `nvidia-smi` for VRAM) into `Engine.Status.memory`;

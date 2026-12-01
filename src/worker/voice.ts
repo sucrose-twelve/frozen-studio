@@ -6,10 +6,12 @@ import { COMFY, TTS } from "@/constants/env"
 import { db, schema } from "@/drizzle"
 import type { AssetInsertValues, Job } from "@/drizzle/types"
 import { scriptLines } from "@/libs/job"
+import { assetFilePath } from "@/libs/media"
 import { publishEvent } from "@/libs/queue"
 import { voiceFamily } from "@/libs/voice-model"
 
 import { CanceledError } from "./comfy-socket"
+import { engineFilePath, fetchEngineFile, sendEngineFile } from "./pod"
 import type { RunControl } from "./process"
 import { claimGpu, createPythonService, findModelFolders } from "./service"
 
@@ -42,17 +44,17 @@ const service = createPythonService({
     "--device",
     TTS.device
   ],
-  onGpu: TTS.device === "cuda"
+  onGpu: TTS.device === "cuda",
+  pod: { name: "voice", options: { device: TTS.device } }
 })
-
-const has = (folder: string, name: string) => fs.existsSync(path.join(folder, name))
 
 /**
  * Whether a folder holds a model of its family, judged by the files that family's loader reads.
  */
-const IS_MODEL: Record<Media.VoiceFamily, (folder: string) => boolean> = {
-  qwen: (folder) => has(folder, "model.safetensors") && has(folder, "speech_tokenizer"),
-  voxcpm: (folder) => has(folder, "model.safetensors") && has(folder, "audiovae.pth")
+const IS_MODEL: Record<Media.VoiceFamily, (files: string[]) => boolean> = {
+  qwen: (files) =>
+    files.includes("model.safetensors") && files.includes("speech_tokenizer"),
+  voxcpm: (files) => files.includes("model.safetensors") && files.includes("audiovae.pth")
 }
 
 /**
@@ -62,12 +64,14 @@ const IS_MODEL: Record<Media.VoiceFamily, (folder: string) => boolean> = {
  * A folder counts when it holds a model of the family its name says.
  */
 export function findVoiceModels() {
-  if (!fs.existsSync(path.resolve(SERVER_SCRIPT))) return []
-  if (!fs.existsSync(path.resolve(TTS.python))) return []
-
-  return findModelFolders(TTS.modelDir, (folder) =>
-    IS_MODEL[voiceFamily(path.basename(folder))](folder)
-  )
+  return findModelFolders({
+    defaultDir: TTS.modelDir,
+    podList: "voice",
+    isInstalledHere: () =>
+      fs.existsSync(path.resolve(SERVER_SCRIPT)) &&
+      fs.existsSync(path.resolve(TTS.python)),
+    isModel: (folder) => IS_MODEL[voiceFamily(folder.name)](folder.files)
+  })
 }
 
 /**
@@ -75,6 +79,7 @@ export function findVoiceModels() {
  *
  * @param options.reference - A clip of the voice to keep. VoxCPM2 clones it; Qwen3-TTS can't, and makes
  *   the voice up from the description as usual
+ * @param options.relativePath - Where the clip goes, relative to the output directory
  * @param options.report - Says what is happening, for the job's progress
  * @returns The length of the clip, in seconds
  * @throws {CanceledError} When the job was canceled
@@ -85,15 +90,15 @@ export async function speakToFile(options: {
   lines: string[]
   description: string
   seed: number
-  reference: string | null
-  file: string
+  reference: { root: Media.AssetRoot; path: string } | null
+  relativePath: string
   control: RunControl
   report: (label: string, value?: number, max?: number) => void
 }) {
   const { model, lines, control, report } = options
   const family = voiceFamily(model)
 
-  control.cancel = async () => service.stop()
+  control.cancel = () => service.stop()
   if (control.isCanceled) throw new CanceledError()
 
   report("Starting the voice engine")
@@ -101,16 +106,22 @@ export async function speakToFile(options: {
   await service.start()
   if (control.isCanceled) throw new CanceledError()
 
+  const file = engineFilePath("output", options.relativePath)
+  const reference =
+    family === "voxcpm" && options.reference
+      ? await sendEngineFile(options.reference)
+      : null
+
   let seconds: number | null = null
   try {
     const events = service.stream<VoiceEvent>("/generate", {
       model,
       engine: family,
-      lines: lines.map((text) => ({ text, file: options.file })),
+      lines: lines.map((text) => ({ text, file })),
       description: options.description,
       seed: options.seed,
-      reference: family === "voxcpm" ? options.reference : null,
-      joined: options.file
+      reference,
+      joined: file
     })
 
     for await (const event of events) {
@@ -127,6 +138,8 @@ export async function speakToFile(options: {
   if (control.isCanceled) throw new CanceledError()
   if (seconds === null)
     throw new Error("The voice engine stopped before it finished speaking")
+
+  await fetchEngineFile(options.relativePath)
   return seconds
 }
 
@@ -158,7 +171,7 @@ export async function runVoiceJob(
   const family = voiceFamily(params.model)
 
   // Stopping the service is how a running voice job is canceled
-  control.cancel = async () => service.stop()
+  control.cancel = () => service.stop()
   if (control.isCanceled) throw new CanceledError()
 
   report("Starting the voice engine")
@@ -166,8 +179,10 @@ export async function runVoiceJob(
   await service.start()
   if (control.isCanceled) throw new CanceledError()
 
-  const folder = path.resolve(COMFY.outputDir, MEDIA_FOLDER, job.id)
-  const files = lines.map((_, index) => `voice_${String(index + 1).padStart(5, "0")}.wav`)
+  const files = lines.map(
+    (_, index) =>
+      `${MEDIA_FOLDER}/${job.id}/voice_${String(index + 1).padStart(5, "0")}.wav`
+  )
   const saved: AssetInsertValues[] = []
 
   try {
@@ -176,7 +191,7 @@ export async function runVoiceJob(
       engine: family,
       lines: lines.map((text, index) => ({
         text,
-        file: path.join(folder, files[index])
+        file: engineFilePath("output", files[index])
       })),
       description: params.description,
       seed: params.seed
@@ -191,13 +206,18 @@ export async function runVoiceJob(
           report("Speaking", event.index + 1, lines.length)
           break
         case "saved": {
-          const stats = await fs.promises.stat(event.file)
+          const relativePath = files[event.index]
+          await fetchEngineFile(relativePath)
+          const local = assetFilePath({ root: "output", path: relativePath })
+          if (!local) throw new Error(`A media path leaves its folder: ${relativePath}`)
+
+          const stats = await fs.promises.stat(local)
           saved.push({
             jobId: job.id,
             kind: "audio",
             role: "output",
             root: "output",
-            path: `${MEDIA_FOLDER}/${job.id}/${files[event.index]}`,
+            path: relativePath,
             mime: "audio/wav",
             // Sound has no size in pixels
             width: 0,

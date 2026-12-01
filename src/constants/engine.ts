@@ -10,7 +10,11 @@ export const REDIS_KEYS = {
   // Pub/sub channel of `Engine.Event`, relayed to browsers by `/api/events`
   events: "frozen:events",
   // Pub/sub channel of `Engine.Control`, from the app to the worker
-  control: "frozen:control"
+  control: "frozen:control",
+  // The id of the Runpod pod the worker rented, so a worker that restarts finds it again
+  pod: "frozen:pod",
+  // JSON of the models the pod had when last on, so the forms know them while it is off
+  podModels: "frozen:pod-models"
 } as const
 
 /**

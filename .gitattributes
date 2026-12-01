@@ -9,3 +9,6 @@
 *.bmp filter=lfs diff=lfs merge=lfs -text
 *.ico filter=lfs diff=lfs merge=lfs -text
 *.psd filter=lfs diff=lfs merge=lfs -text
+
+# Run on a Linux pod: bash refuses a script with CRLF line ends
+pod/** text eol=lf

@@ -23,6 +23,7 @@ import { runCaptionJob } from "./caption"
 import { runChatJob } from "./chat"
 import { clientId, watchPrompt } from "./comfy-socket"
 import { currentModels } from "./engine"
+import { fetchEngineFile, sendEngineFile } from "./pod"
 import { runSdCppJob } from "./sdcpp"
 import { claimGpu } from "./service"
 import { runSpeechJob } from "./speech"
@@ -54,6 +55,14 @@ export function runsOnComfy(params: Media.JobParams) {
   ) {
     return false
   }
+  return params.kind !== "image" || imageEngine(params.textEncoder) === "comfy"
+}
+
+/**
+ * Whether a job runs on an engine that lives on the GPU pod in pod mode: everything but stable-diffusion.cpp,
+ * which stays on this machine.
+ */
+export function runsOnPod(params: Media.JobParams) {
   return params.kind !== "image" || imageEngine(params.textEncoder) === "comfy"
 }
 
@@ -93,6 +102,9 @@ async function collectAssets(
         .join("/")
       const filePath = assetFilePath({ root: "output", path: relativePath })
       if (!filePath) continue
+
+      // ComfyUI on a pod wrote it there; the app serves it from here
+      await fetchEngineFile(relativePath)
 
       const stats = await fs.promises.stat(filePath)
       const size = await readPngFileSize(filePath)
@@ -143,6 +155,8 @@ export async function processJob(job: Job, control: RunControl) {
     .innerJoin(schema.assets, eq(schema.assets.id, schema.jobInputs.assetId))
     .where(eq(schema.jobInputs.jobId, job.id))
     .orderBy(asc(schema.jobInputs.position))
+  // ComfyUI on a pod reads them from its own folders, at the same relative paths
+  await Promise.all(inputs.map(sendEngineFile))
   const references = inputs.map((input) => ({ imageName: comfyImageName(input) }))
   const models = await currentModels()
 

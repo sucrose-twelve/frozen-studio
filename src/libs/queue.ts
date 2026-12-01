@@ -54,6 +54,15 @@ export async function requestCancel(id: string) {
 }
 
 /**
+ * Asks the worker to rent the GPU pod or let it go. The worker reports how it goes in its status.
+ */
+export async function requestPodSwitch(action: "start" | "stop") {
+  const client = await redis()
+  const control: Engine.Control = { type: "pod", action }
+  await client.publish(REDIS_KEYS.control, JSON.stringify(control))
+}
+
+/**
  * The worker's last report, or `null` when it hasn't reported within the TTL (it isn't running).
  */
 export async function readEngineStatus() {

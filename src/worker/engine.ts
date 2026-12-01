@@ -13,6 +13,17 @@ import { findCaptionModels } from "./caption"
 import { readVramUsers } from "./gpu"
 import { findChatModels } from "./llama"
 import { readMemory } from "./memory"
+import {
+  checkPod,
+  describePod,
+  isPodMode,
+  podMemory,
+  podModels,
+  refreshPodModels,
+  restorePodModels,
+  type PodModels
+} from "./pod"
+import { describePodControl, isPodManaged, setPodListener, tendPod } from "./pod-control"
 import { withSdCppModels } from "./sdcpp"
 import { describeServices } from "./service"
 import { findVoiceModels } from "./voice"
@@ -34,6 +45,8 @@ const VRAM_REFRESH_MS = 20_000
 
 type EngineState = {
   isComfyOnline: boolean
+  isPodOnline: boolean
+  hasRestoredModels: boolean
   models: ComfyModels
   vramUsers: Engine.VramUser[]
   runningJobId: string | null
@@ -43,6 +56,8 @@ type EngineState = {
 
 const state: EngineState = {
   isComfyOnline: false,
+  isPodOnline: false,
+  hasRestoredModels: false,
   models: NO_COMFY_MODELS,
   vramUsers: [],
   runningJobId: null,
@@ -121,6 +136,7 @@ async function describeAll(): Promise<Engine.Service[]> {
       address: `${DB.host}:${DB.port}`
     },
     { name: "Redis", state: "online", address: `${REDIS.host}:${REDIS.port}` },
+    ...(isPodMode ? [describePod()] : []),
     ...engineServices
   ]
 }
@@ -132,38 +148,84 @@ async function describeAll(): Promise<Engine.Service[]> {
 export async function reportEngine() {
   const now = Date.now()
   const wasOnline = state.isComfyOnline
-  state.isComfyOnline = await isComfyOnline()
+  const wasPodOnline = state.isPodOnline
+  const [isComfyUp, isPodUp] = await Promise.all([
+    isComfyOnline(),
+    isPodMode ? checkPod() : false
+  ])
+  state.isComfyOnline = isComfyUp
+  state.isPodOnline = isPodUp
 
+  const isModelCheckDue = now - state.modelsAt > MODELS_REFRESH_MS
   if (!state.isComfyOnline) {
-    state.models = NO_COMFY_MODELS
+    // A pod the worker rents is off between sessions, and a job queued then starts it: the forms keep
+    // offering what it had
+    if (!isPodManaged) state.models = NO_COMFY_MODELS
     state.modelsAt = 0
-  } else if (!wasOnline || now - state.modelsAt > MODELS_REFRESH_MS) {
+  } else if (!wasOnline || isModelCheckDue) {
     state.models = await discoverModels().catch(() => state.models)
     state.modelsAt = now
     if (!wasOnline) logger("ComfyUI is online")
   }
   if (wasOnline && !state.isComfyOnline) logger("ComfyUI went offline")
 
-  if (now - state.vramAt > VRAM_REFRESH_MS) {
+  if (state.isPodOnline && (!wasPodOnline || isModelCheckDue)) await refreshPodModels()
+  if (isPodMode && wasPodOnline !== state.isPodOnline) {
+    logger(state.isPodOnline ? "The pod is online" : "The pod went offline")
+  }
+  if (isPodManaged) await rememberPodModels(state.isComfyOnline && state.isPodOnline)
+
+  // The counter is of other programs on this machine's GPU, which the engines on a pod don't share
+  if (!isPodMode && now - state.vramAt > VRAM_REFRESH_MS) {
     state.vramAt = now
     state.vramUsers = await readVramUsers()
   }
 
-  const [client, services, memory] = await Promise.all([
+  const [client, services, localMemory] = await Promise.all([
     redis(),
     describeAll(),
     readMemory()
   ])
+  // The memory that matters is where the models are
+  const memory = isPodMode ? (podMemory() ?? localMemory) : localMemory
+  const queued = await client.lLen(REDIS_KEYS.queue)
+  const isBusy = state.runningJobId !== null || queued > 0
+  await tendPod(isBusy)
+
   await writeEngineStatus({
     isComfyOnline: state.isComfyOnline,
     models: allModels(),
     vramUsers: state.vramUsers,
     services,
     memory,
+    pod: describePodControl(isBusy),
     runningJobId: state.runningJobId,
-    queued: await client.lLen(REDIS_KEYS.queue),
+    queued,
     updatedAt: now
   })
+}
+
+/**
+ * Keeps the models of a rented pod in Redis while it is on, and reads them back while it is off, so the
+ * forms offer them across pod and worker restarts.
+ *
+ * @param isPodUp - Whether the pod and its ComfyUI answer, and so the models just read are current
+ */
+async function rememberPodModels(isPodUp: boolean) {
+  const client = await redis()
+  const saved = state.hasRestoredModels ? null : await client.get(REDIS_KEYS.podModels)
+  state.hasRestoredModels = true
+
+  if (isPodUp) {
+    const pod = podModels()
+    if (pod) {
+      await client.set(REDIS_KEYS.podModels, JSON.stringify({ comfy: state.models, pod }))
+    }
+  } else if (saved) {
+    const parsed = JSON.parse(saved) as { comfy: ComfyModels; pod: PodModels }
+    if (state.models === NO_COMFY_MODELS) state.models = parsed.comfy
+    restorePodModels(parsed.pod)
+  }
 }
 
 /**
@@ -173,6 +235,7 @@ export async function reportEngine() {
  * @returns Stops the heartbeat
  */
 export function startEngineMonitor() {
+  setPodListener(() => void reportEngine().catch(() => undefined))
   let isReporting = false
   const beat = async () => {
     if (isReporting) return

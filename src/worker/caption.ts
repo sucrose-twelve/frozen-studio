@@ -7,10 +7,10 @@ import { MEDIA_FOLDER } from "@/constants"
 import { CAPTION, COMFY } from "@/constants/env"
 import { db, schema } from "@/drizzle"
 import type { Job } from "@/drizzle/types"
-import { assetFilePath } from "@/libs/media"
 import { publishEvent } from "@/libs/queue"
 
 import { CanceledError } from "./comfy-socket"
+import { sendEngineFile } from "./pod"
 import type { RunControl } from "./process"
 import { claimGpu, createPythonService, findModelFolders } from "./service"
 
@@ -39,7 +39,8 @@ const service = createPythonService({
     path.resolve(COMFY.inputDir, MEDIA_FOLDER),
     "--image-root",
     path.resolve(COMFY.outputDir, MEDIA_FOLDER)
-  ]
+  ],
+  pod: { name: "caption" }
 })
 
 /**
@@ -50,17 +51,16 @@ const service = createPythonService({
  * A captioning model is a folder with a `config.json` and weights: whatever transformers can load.
  */
 export function findCaptionModels() {
-  const isInstalled =
-    fs.existsSync(path.resolve(CAPTION.python)) &&
-    fs.existsSync(path.resolve(SERVER_SCRIPT))
-  if (!isInstalled) return []
-
-  return findModelFolders(
-    CAPTION.modelDir,
-    (folder) =>
-      fs.existsSync(path.join(folder, "config.json")) &&
-      fs.readdirSync(folder).some((name) => name.endsWith(".safetensors"))
-  )
+  return findModelFolders({
+    defaultDir: CAPTION.modelDir,
+    podList: "caption",
+    isInstalledHere: () =>
+      fs.existsSync(path.resolve(CAPTION.python)) &&
+      fs.existsSync(path.resolve(SERVER_SCRIPT)),
+    isModel: (folder) =>
+      folder.files.includes("config.json") &&
+      folder.files.some((name) => name.endsWith(".safetensors"))
+  })
 }
 
 /**
@@ -88,8 +88,7 @@ export async function runCaptionJob(
     .where(eq(schema.jobInputs.jobId, job.id))
     .orderBy(asc(schema.jobInputs.position))
     .limit(1)
-  const imagePath = input ? assetFilePath(input) : null
-  if (!imagePath) throw new Error("A caption job needs an image")
+  if (!input) throw new Error("A caption job needs an image")
 
   const report = (label: string) =>
     void publishEvent({ type: "progress", id: job.id, label, value: 0, max: 0 }).catch(
@@ -97,7 +96,7 @@ export async function runCaptionJob(
     )
 
   // Stopping the service is how a running caption job is canceled
-  control.cancel = async () => service.stop()
+  control.cancel = () => service.stop()
   if (control.isCanceled) throw new CanceledError()
 
   report("Starting the caption engine")
@@ -105,6 +104,7 @@ export async function runCaptionJob(
   await service.start()
   if (control.isCanceled) throw new CanceledError()
 
+  const imagePath = await sendEngineFile(input)
   let caption: Media.Caption | null = null
 
   try {
