@@ -104,6 +104,8 @@ export function toVoiceParams(
       model: input.model,
       voice: input.voice,
       description: input.description,
+      // Said in a recording that isn't there is nothing to go on
+      referenceText: input.reference ? input.referenceText : "",
       seed: input.seed ?? randomSeed()
     }
   }

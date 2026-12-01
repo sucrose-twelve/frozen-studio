@@ -19,7 +19,7 @@ request's prompt, when there is one, is an instruction it follows while doing so
 what the prompt says with the image, in plain text: the reply comes back as the description, with both
 prompts empty.
 
-A model is a folder under --models-root, named in each request. It loads, with everything heavy (torch,
+A model is a folder under a --models-root (the first that has it), named in each request. It loads, with everything heavy (torch,
 transformers), on the first /caption that asks for it, so the process starts at once and holds no VRAM
 while nobody is using it. One model is held at a time: asking for another drops the one in memory first.
 
@@ -139,8 +139,9 @@ def keep_in_fp8(model):
 class Captioner:
     """The model in use and its processor: loaded on first use, and swapped when another is asked for."""
 
-    def __init__(self, models_root):
-        self.models_root = models_root
+    def __init__(self, models_roots):
+        # Where model folders are looked for, in order: the first that has the folder is used
+        self.models_roots = models_roots
         # The folder name of the model in memory
         self.name = None
         self.model = None
@@ -155,13 +156,19 @@ class Captioner:
 
     def folder(self, name):
         """
-        The folder of a model, by name. Models are the folders directly under the models root, so a name
-        that is a path, or that names nothing there, is refused.
+        The folder of a model, by name, from the first models root that has it. Models are the folders
+        directly under a models root, so a name that is a path, or that names nothing there, is refused.
+
+        On a pod the first root is the copy on its own disk and the second the volume: a model folder only
+        appears in the copy once it is whole, and loads far faster from there.
         """
-        path = os.path.join(self.models_root, name)
-        if name in ("", ".", "..") or os.path.basename(name) != name or not os.path.isdir(path):
+        if name in ("", ".", "..") or os.path.basename(name) != name:
             raise ValueError(f"no model named {name!r}")
-        return path
+        for root in self.models_roots:
+            path = os.path.join(root, name)
+            if os.path.isdir(path):
+                return path
+        raise ValueError(f"no model named {name!r}")
 
     def load(self, name):
         if self.is_loaded and self.name == name:
@@ -327,6 +334,35 @@ def parse_answer(answer):
     return {"description": answer, "positive": "", "negative": ""}
 
 
+# While a model loads nothing else is sent, and a client may end a response that stays quiet too long (the
+# worker's fetch, in Bun, after 5 minutes): loading from a busy pod volume took longer. So the event that
+# started the load is sent again this often until it is done.
+HEARTBEAT_SECONDS = 30
+
+
+def emit_while(emit, event, work):
+    """Runs work(), sending `event` every HEARTBEAT_SECONDS meanwhile, and returns what work returned.
+
+    Only this thread writes while work() runs, so the two never write at once.
+    """
+    done = threading.Event()
+
+    def beat():
+        while not done.wait(HEARTBEAT_SECONDS):
+            try:
+                emit(event)
+            except OSError:
+                return
+
+    beater = threading.Thread(target=beat, daemon=True)
+    beater.start()
+    try:
+        return work()
+    finally:
+        done.set()
+        beater.join()
+
+
 def inside(roots, file_path):
     """Whether file_path lies under one of roots, after resolving symlinks and `..`."""
     target = os.path.normcase(os.path.realpath(file_path))
@@ -415,7 +451,7 @@ def make_handler(captioner, image_roots):
                 with captioner.lock:
                     if captioner.name != model:
                         emit({"event": "loading"})
-                        captioner.load(model)
+                        emit_while(emit, {"event": "loading"}, lambda: captioner.load(model))
 
                     emit({"event": "reading"})
                     started = time.monotonic()
@@ -475,7 +511,10 @@ def main():
     parser = argparse.ArgumentParser(description="Frozen's captioning service")
     parser.add_argument("--port", type=int, default=8192)
     parser.add_argument(
-        "--models-root", required=True, help="Folder with one folder per model inside"
+        "--models-root",
+        required=True,
+        action="append",
+        help="Folder with one folder per model inside; given more than once, the first that has a model is used",
     )
     parser.add_argument(
         "--image-root",
@@ -490,7 +529,7 @@ def main():
     )
     args = parser.parse_args()
 
-    captioner = Captioner(os.path.abspath(args.models_root))
+    captioner = Captioner([os.path.abspath(root) for root in args.models_root])
     server = ThreadingHTTPServer(
         ("127.0.0.1", args.port), make_handler(captioner, args.image_root)
     )

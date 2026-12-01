@@ -12,7 +12,7 @@ import {
   SPEECH_LANGUAGES
 } from "@/constants"
 import { useEngine, useStore } from "@/hooks"
-import { voiceFamily } from "@/libs/voice-model"
+import { voiceCloning, voiceFamily } from "@/libs/voice-model"
 
 import { FieldRow, FormSection } from "../../components/form-parts"
 import { ModelSelect } from "../../components/model-select"
@@ -55,7 +55,12 @@ export function CharacterVoice({
   const [isQueueing, setIsQueueing] = useState(false)
   const [isRemoving, setIsRemoving] = useState(false)
 
-  const models = engine?.models.voice?.models
+  // A character's sample is made up from its description, which Qwen3-TTS Base can't do
+  const allModels = engine?.models.voice?.models
+  const models = useMemo(
+    () => allModels?.filter((name) => voiceCloning(voiceFamily(name)) !== "required"),
+    [allModels]
+  )
   const modelOptions = useMemo(
     () => (models ?? []).map((name) => ({ id: name, label: name })),
     [models]

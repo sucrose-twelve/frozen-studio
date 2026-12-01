@@ -204,11 +204,10 @@ def main():
     caption_script = args.app / "caption/server.py"
     chat_models = args.models / "chat"
 
-    def models_root(kind):
-        """Where a Python service loads its models from: the copy on the pod's disk once stage.sh has finished
-        it, the volume until then (much slower to load from, see stage.sh)."""
-        copy = args.cache / kind
-        return copy if (copy / ".complete").exists() else args.models / kind
+    def models_roots(kind):
+        """The --models-root arguments of a Python service: the copy on the pod's disk first (stage.sh puts
+        each model folder there whole, and it loads far faster from there), then the volume."""
+        return ["--models-root", str(args.cache / kind), "--models-root", str(args.models / kind)]
 
     def port_of(options):
         port = options.get("port")
@@ -223,8 +222,9 @@ def main():
         return [
             str(tts_python), str(tts_script),
             "--port", str(port_of(options)),
-            "--models-root", str(models_root("tts")),
+            *models_roots("tts"),
             "--output-root", str(roots["output"] / "frozen"),
+            "--input-root", str(roots["input"] / "frozen"),
             "--device", device,
         ]
 
@@ -232,7 +232,7 @@ def main():
         return [
             str(caption_python), str(caption_script),
             "--port", str(port_of(options)),
-            "--models-root", str(models_root("caption")),
+            *models_roots("caption"),
             "--image-root", str(roots["input"] / "frozen"),
             "--image-root", str(roots["output"] / "frozen"),
         ]
@@ -245,10 +245,12 @@ def main():
             raise ValueError(f"The chat model {model} isn't on the pod")
         if not isinstance(context, int) or context < 512:
             raise ValueError("A context of at least 512 tokens is needed")
+        # The copy on the pod's disk when stage.sh has made it (it renames each file into place when whole)
+        copy = args.cache / "chat" / model
         # The same settings the worker runs it with on the PC (worker/llama.ts)
         return [
             str(llama_server),
-            "--model", str(chat_models / model),
+            "--model", str(copy if copy.is_file() else chat_models / model),
             "--n-gpu-layers", "99",
             "--ctx-size", str(context),
             "--flash-attn", "on",

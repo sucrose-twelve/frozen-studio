@@ -38,10 +38,11 @@ type PodHealth = {
 export const isPodMode = POD.url !== undefined
 
 /**
- * The agent answers at once from memory. One that takes longer than this is as good as down, and a status
- * check must not hold up the worker's heartbeat behind the tunnel.
+ * The agent answers in a moment, though `nvidia-smi` slows it while the pod copies models. One that takes
+ * longer than this is as good as down, and a status check must not hold up the worker's heartbeat behind
+ * the tunnel.
  */
-const HEALTH_TIMEOUT_MS = 3_000
+const HEALTH_TIMEOUT_MS = 5_000
 
 /**
  * Media files are a few MB at most (an image, a voice clip); a minute is room for a slow upload.
@@ -54,6 +55,11 @@ const FILE_TIMEOUT_MS = 60_000
 const SERVICE_TIMEOUT_MS = 30_000
 
 let health: PodHealth | null = null
+/**
+ * The pod's media folders, kept from the last answer: they don't change while a pod lives, and a health
+ * check that is slow for a moment (the pod busy copying models) must not fail the job that asks for them.
+ */
+let roots: PodHealth["roots"] | null = null
 let models: PodModels | null = null
 
 function podUrl(pathname: string) {
@@ -85,6 +91,7 @@ export async function checkPod() {
       signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS)
     })
     health = response.ok ? ((await response.json()) as PodHealth) : null
+    if (health) roots = health.roots
   } catch {
     health = null
   }
@@ -137,9 +144,9 @@ export function engineFilePath(root: Media.AssetRoot, relativePath: string) {
     if (!local) throw new Error(`A media path leaves its folder: ${relativePath}`)
     return local
   }
-  if (!health) throw new Error("The pod isn't answering")
+  if (!roots) throw new Error("The pod hasn't answered yet")
 
-  return `${health.roots[root]}/${relativePath}`
+  return `${roots[root]}/${relativePath}`
 }
 
 /**

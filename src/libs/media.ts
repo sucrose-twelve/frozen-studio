@@ -22,6 +22,11 @@ export function mimeTypeOf(filePath: string) {
 
 /**
  * The ComfyUI directory an asset's `path` is relative to.
+ *
+ * Every path built from it carries `turbopackIgnore`: it is only known at runtime, and the build's file
+ * tracer, which can't follow it, would otherwise take in the whole project, reading every model file of the
+ * engines beside it to hash it. A 10 GB chat model failed the build that way ("Insufficient system
+ * resources", os error 1450).
  */
 export function mediaRoot(root: Media.AssetRoot) {
   return root === "input" ? COMFY.inputDir : COMFY.outputDir
@@ -34,8 +39,12 @@ export function mediaRoot(root: Media.AssetRoot) {
 export function assetFilePath(asset: { root: Media.AssetRoot; path: string }) {
   if (asset.path.split("/").includes("..") || path.isAbsolute(asset.path)) return null
 
-  const base = toForwardSlashes(path.resolve(mediaRoot(asset.root)))
-  const resolved = toForwardSlashes(path.resolve(base, asset.path))
+  const base = toForwardSlashes(
+    path.resolve(/* turbopackIgnore: true */ mediaRoot(asset.root))
+  )
+  const resolved = toForwardSlashes(
+    path.resolve(/* turbopackIgnore: true */ base, asset.path)
+  )
   if (!resolved.toLowerCase().startsWith(`${base.toLowerCase()}/`)) return null
 
   return resolved
@@ -78,10 +87,47 @@ export function readPngSize(header: Uint8Array) {
 }
 
 /**
+ * Reads how long a WAV file of 16-bit PCM plays, from its header and the size of its data.
+ *
+ * @param bytes - The whole file
+ * @returns Its length in seconds, or `null` when the bytes aren't 16-bit PCM WAV
+ */
+export function readWavSeconds(bytes: Uint8Array) {
+  const view = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (view.length < 44) return null
+  if (
+    view.toString("ascii", 0, 4) !== "RIFF" ||
+    view.toString("ascii", 8, 12) !== "WAVE"
+  ) {
+    return null
+  }
+
+  // Chunks follow the header, each a 4-letter id and a size; "fmt " says the format, "data" holds samples
+  let offset = 12
+  let byteRate = 0
+  let isPcm16 = false
+  while (offset + 8 <= view.length) {
+    const id = view.toString("ascii", offset, offset + 4)
+    const size = view.readUInt32LE(offset + 4)
+    if (id === "fmt " && offset + 24 <= view.length) {
+      isPcm16 =
+        view.readUInt16LE(offset + 8) === 1 && view.readUInt16LE(offset + 22) === 16
+      byteRate = view.readUInt32LE(offset + 16)
+    } else if (id === "data") {
+      return isPcm16 && byteRate > 0
+        ? Math.min(size, view.length - offset - 8) / byteRate
+        : null
+    }
+    offset += 8 + size + (size % 2)
+  }
+  return null
+}
+
+/**
  * `readPngSize` for a file on disk, reading only its header.
  */
 export async function readPngFileSize(filePath: string) {
-  const file = await fs.promises.open(filePath, "r")
+  const file = await fs.promises.open(/* turbopackIgnore: true */ filePath, "r")
   try {
     const header = Buffer.alloc(24)
     await file.read(header, 0, 24, 0)
@@ -100,7 +146,7 @@ export function readFileStream(
   signal: AbortSignal,
   range?: { start: number; end: number }
 ) {
-  const file = fs.createReadStream(filePath, range)
+  const file = fs.createReadStream(/* turbopackIgnore: true */ filePath, range)
   const chunks = file[Symbol.asyncIterator]()
   signal.addEventListener("abort", () => file.destroy())
 
@@ -122,8 +168,11 @@ export function readFileStream(
  * @param jobId - A job id that passed the UUID check, so the folder can only belong to that job
  */
 export function removeJobFolder(jobId: string) {
-  return fs.promises.rm(path.join(mediaRoot("output"), MEDIA_FOLDER, jobId), {
-    recursive: true,
-    force: true
-  })
+  return fs.promises.rm(
+    path.join(/* turbopackIgnore: true */ mediaRoot("output"), MEDIA_FOLDER, jobId),
+    {
+      recursive: true,
+      force: true
+    }
+  )
 }

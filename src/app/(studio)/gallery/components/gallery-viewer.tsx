@@ -173,6 +173,8 @@ function VoiceView({ job }: Readonly<{ job: JobDetail }>) {
   const lines = useMemo(() => scriptLines(job.prompt), [job.prompt])
   const clips = job.outputs
   const params = job.params.kind === "voice" ? job.params : null
+  // The recording the voice was cloned from, the job's one audio input
+  const recording = job.inputs.find((input) => input.kind === "audio") ?? null
   const facts = useMemo(
     () => [...(params ? [params.model] : []), ...voiceFacts(job)],
     [job, params]
@@ -198,8 +200,21 @@ function VoiceView({ job }: Readonly<{ job: JobDetail }>) {
         footer={<ResultActions job={job} />}>
         <FactChips facts={facts} />
 
-        {params?.description ? (
+        {recording ? (
+          <section className='flex flex-col gap-2'>
+            <h3 className='text-sm font-semibold'>Cloned from</h3>
+            <audio
+              controls
+              preload='metadata'
+              src={recording.url}
+              className='h-9 w-full'
+            />
+          </section>
+        ) : params?.description ? (
           <CopyText title='Voice description' text={params.description} />
+        ) : null}
+        {recording && params?.referenceText ? (
+          <CopyText title='What the recording says' text={params.referenceText} />
         ) : null}
         <CopyText title='Script' text={job.prompt} />
       </ViewerPanel>

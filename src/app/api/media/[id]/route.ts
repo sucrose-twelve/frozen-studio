@@ -56,7 +56,9 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/api/media/[i
   const filePath = assetFilePath(asset)
   if (!filePath) return new Response(null, { status: 403 })
 
-  const stats = await fs.promises.stat(filePath).catch(() => null)
+  const stats = await fs.promises
+    .stat(/* turbopackIgnore: true */ filePath)
+    .catch(() => null)
   if (!stats?.isFile()) return new Response(null, { status: 404 })
 
   const size = stats.size

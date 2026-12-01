@@ -11,9 +11,11 @@ import {
   LORA_STRENGTH,
   MAX_REFERENCES,
   VOICE_MAX_LINE_LENGTH,
-  VOICE_MAX_LINES
+  VOICE_MAX_LINES,
+  VOICE_REFERENCE_TEXT_MAX
 } from "@/constants"
 import { scriptLines } from "@/libs/job"
+import { voiceCloning, voiceFamily } from "@/libs/voice-model"
 
 /**
  * Seeds stay under 2^48 so they survive JSON and JavaScript numbers exactly. `null` asks for a random one.
@@ -69,28 +71,50 @@ export const cutoutValidator = z.object({
 
 export type CutoutValidator = z.infer<typeof cutoutValidator>
 
-export const voiceValidator = z.object({
-  kind: z.literal("voice"),
-  model: z.string().min(1, { error: "Pick a model" }),
-  // The script: every non-empty line is spoken as its own clip
-  prompt: z
-    .string()
-    .trim()
-    .min(1, { error: "Write at least one line to speak" })
-    .refine((value) => scriptLines(value).length <= VOICE_MAX_LINES, {
-      error: `At most ${VOICE_MAX_LINES} lines per job`
-    })
-    .refine(
-      (value) => scriptLines(value).every((line) => line.length <= VOICE_MAX_LINE_LENGTH),
-      {
-        error: `Keep each line under ${VOICE_MAX_LINE_LENGTH} characters, or it gets cut off`
-      }
-    ),
-  // A preset's id, or "custom"
-  voice: z.string().min(1).max(40),
-  description: z.string().trim().min(1, { error: "Describe the voice" }).max(600),
-  seed
-})
+export const voiceValidator = z
+  .object({
+    kind: z.literal("voice"),
+    model: z.string().min(1, { error: "Pick a model" }),
+    // The script: every non-empty line is spoken as its own clip
+    prompt: z
+      .string()
+      .trim()
+      .min(1, { error: "Write at least one line to speak" })
+      .refine((value) => scriptLines(value).length <= VOICE_MAX_LINES, {
+        error: `At most ${VOICE_MAX_LINES} lines per job`
+      })
+      .refine(
+        (value) =>
+          scriptLines(value).every((line) => line.length <= VOICE_MAX_LINE_LENGTH),
+        {
+          error: `Keep each line under ${VOICE_MAX_LINE_LENGTH} characters, or it gets cut off`
+        }
+      ),
+    // A preset's id, or "custom"
+    voice: z.string().min(1).max(40),
+    description: z.string().trim().min(1, { error: "Describe the voice" }).max(600),
+    seed,
+    // A recording to clone (an audio upload), and what is said in it
+    reference: z.uuid().nullable(),
+    referenceText: z.string().trim().max(VOICE_REFERENCE_TEXT_MAX)
+  })
+  .superRefine((value, context) => {
+    const cloning = voiceCloning(voiceFamily(value.model))
+    if (cloning === "required" && !value.reference) {
+      context.addIssue({
+        code: "custom",
+        path: ["reference"],
+        message: "Qwen3-TTS Base speaks in the voice of a recording: add one"
+      })
+    }
+    if (cloning === "none" && value.reference) {
+      context.addIssue({
+        code: "custom",
+        path: ["reference"],
+        message: "This model can't clone a recording: remove it, or pick another model"
+      })
+    }
+  })
 
 export type VoiceValidator = z.infer<typeof voiceValidator>
 

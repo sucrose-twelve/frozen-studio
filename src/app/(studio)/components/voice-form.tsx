@@ -3,10 +3,11 @@
 import { Input, ListBox, Select, TextArea, toast } from "@heroui/react"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { Mic } from "@keyline-icons/react"
-import { useCallback, useEffect, useMemo } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useForm, useWatch } from "react-hook-form"
 
 import { createJob } from "@/actions/jobs/create"
+import type { AssetView } from "@/actions/jobs/read"
 import { voiceValidator, type VoiceValidator } from "@/actions/jobs/validator.zod"
 import {
   VOICE_CUSTOM,
@@ -17,13 +18,14 @@ import {
 } from "@/constants"
 import { useEngine, useStore } from "@/hooks"
 import { scriptLines } from "@/libs/job"
-import { voiceFamily, voiceLabel } from "@/libs/voice-model"
+import { voiceCloning, voiceFamily, voiceLabel } from "@/libs/voice-model"
 
 import { useDefaultModel } from "../hooks/use-default-model"
 import { useStudioQuery } from "../hooks/use-studio-query"
 import { parseSeed, VOICE_FORM_DEFAULTS } from "../utils"
 import { FieldMessage, FieldRow, FormDivider, FormSection } from "./form-parts"
 import { ModelSelect } from "./model-select"
+import { RecordingPicker } from "./recording-picker"
 import { SubmitBar } from "./submit-bar"
 
 /**
@@ -38,8 +40,10 @@ const VOICE_OPTIONS = [
  * The Voice form: a script, spoken one clip per line by the chosen model.
  *
  * The voice isn't picked from a list of speakers. The model is told what the speaker sounds like, and
- * the presets are such descriptions; editing one makes it a custom voice. The advice under them, and the
- * languages a script can be in, change with the model's family.
+ * the presets are such descriptions; editing one makes it a custom voice. Or it is given a recording to
+ * clone, with what is said in it: VoxCPM2 clones one when it is there, Qwen3-TTS Base needs one, and
+ * VoiceDesign can't. The advice under them, and the languages a script can be in, change with the model's
+ * family.
  */
 export function VoiceForm({ isActive }: Readonly<{ isActive: boolean }>) {
   const engine = useEngine()
@@ -51,10 +55,12 @@ export function VoiceForm({ isActive }: Readonly<{ isActive: boolean }>) {
     defaultValues: VOICE_FORM_DEFAULTS
   })
   const { errors, isSubmitting } = form.formState
-  const [model, prompt, voice, seed] = useWatch({
+  const [model, prompt, voice, seed, reference] = useWatch({
     control: form.control,
-    name: ["model", "prompt", "voice", "seed"]
+    name: ["model", "prompt", "voice", "seed", "reference"]
   })
+  // The recording as the picker plays it; the form holds its id
+  const [recording, setRecording] = useState<AssetView | null>(null)
 
   const models = engine?.models.voice?.models
   const modelOptions = useMemo(
@@ -62,7 +68,11 @@ export function VoiceForm({ isActive }: Readonly<{ isActive: boolean }>) {
     [models]
   )
   // With no model yet, the form shows the first family's notes
-  const notes = VOICE_FAMILY_NOTES[model ? voiceFamily(model) : VOICE_FAMILIES[0]]
+  const family = model ? voiceFamily(model) : VOICE_FAMILIES[0]
+  const notes = VOICE_FAMILY_NOTES[family]
+  const cloning = voiceCloning(family)
+  // A recording sets the voice, and the description has nothing left to do
+  const isCloning = cloning === "required" || (cloning === "optional" && !!reference)
 
   const lineCount = useMemo(() => scriptLines(prompt).length, [prompt])
   const blocker = !engine
@@ -73,7 +83,7 @@ export function VoiceForm({ isActive }: Readonly<{ isActive: boolean }>) {
   const summary =
     lineCount === 0
       ? "Every line of the script becomes its own clip."
-      : `${lineCount} ${lineCount === 1 ? "clip" : "clips"} · ${voiceLabel(voice)}`
+      : `${lineCount} ${lineCount === 1 ? "clip" : "clips"} · ${isCloning ? "Cloned from the recording" : voiceLabel(voice)}`
 
   const handleModelChange = useCallback(
     (value: string) => form.setValue("model", value),
@@ -96,6 +106,13 @@ export function VoiceForm({ isActive }: Readonly<{ isActive: boolean }>) {
 
       form.setValue("voice", preset.id)
       form.setValue("description", preset.description, { shouldValidate: true })
+    },
+    [form]
+  )
+  const handleRecordingChange = useCallback(
+    (asset: AssetView | null) => {
+      setRecording(asset)
+      form.setValue("reference", asset?.id ?? null, { shouldValidate: true })
     },
     [form]
   )
@@ -126,15 +143,28 @@ export function VoiceForm({ isActive }: Readonly<{ isActive: boolean }>) {
     const source = prefill?.kind === "voice" ? prefill.source : null
     if (source?.params.kind !== "voice") return
 
+    // The job's recording is its one audio input
+    const sourceRecording = source.inputs.find((asset) => asset.kind === "audio") ?? null
+    setRecording(sourceRecording)
     form.reset({
       kind: "voice",
       model: source.params.model,
       prompt: source.prompt,
       voice: source.params.voice,
       description: source.params.description,
-      seed: source.params.seed
+      seed: source.params.seed,
+      reference: sourceRecording?.id ?? null,
+      referenceText: source.params.referenceText ?? ""
     })
   }, [prefill, form])
+
+  // A model that can't clone drops the recording, and says so
+  useEffect(() => {
+    if (cloning !== "none" || !reference) return
+
+    handleRecordingChange(null)
+    toast("This model can't clone a recording, so it was removed.")
+  }, [cloning, reference, handleRecordingChange])
 
   useEffect(() => {
     if (!isActive) return
@@ -174,11 +204,42 @@ export function VoiceForm({ isActive }: Readonly<{ isActive: boolean }>) {
         <FieldMessage message={errors.prompt?.message} />
       </FormSection>
 
-      <FormSection title='Voice'>
+      <FormSection
+        title='Recording'
+        note={
+          cloning === "required" ? "Needed" : cloning === "optional" ? "Optional" : ""
+        }>
+        <RecordingPicker
+          value={recording}
+          onChange={handleRecordingChange}
+          isDisabled={cloning === "none"}
+        />
+        <FieldMessage message={errors.reference?.message} />
+        <FieldRow label='What the recording says'>
+          <TextArea
+            aria-label='What the recording says'
+            lang='ja'
+            fullWidth
+            rows={2}
+            variant='secondary'
+            className='resize-y'
+            readOnly={cloning === "none"}
+            placeholder='Its words exactly, in its language. Leave empty if unsure.'
+            {...form.register("referenceText")}
+          />
+          <FieldMessage message={errors.referenceText?.message} />
+        </FieldRow>
+        <p className='text-muted text-xs'>{notes.reference}</p>
+      </FormSection>
+
+      <FormSection
+        title='Voice'
+        note={isCloning ? "Not used: the recording sets it" : undefined}>
         <Select
           aria-label='Voice'
           fullWidth
           variant='secondary'
+          isDisabled={isCloning}
           value={voice}
           onChange={handleVoiceChange}>
           <Select.Trigger>
@@ -202,7 +263,9 @@ export function VoiceForm({ isActive }: Readonly<{ isActive: boolean }>) {
             fullWidth
             rows={4}
             variant='secondary'
-            className='resize-y'
+            className={isCloning ? "resize-y opacity-50" : "resize-y"}
+            // Read-only rather than disabled: a disabled field drops out of the form's values
+            readOnly={isCloning}
             placeholder={notes.placeholder}
             // Registered on every render like the other fields: a reset drops the fields react-hook-form
             // knows, and only a fresh `register` hands this one back to it

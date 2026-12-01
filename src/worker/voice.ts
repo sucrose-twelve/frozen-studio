@@ -1,6 +1,8 @@
 import fs from "node:fs"
 import path from "node:path"
 
+import { eq } from "drizzle-orm"
+
 import { MEDIA_FOLDER } from "@/constants"
 import { COMFY, TTS } from "@/constants/env"
 import { db, schema } from "@/drizzle"
@@ -28,7 +30,8 @@ type VoiceEvent =
 const SERVER_SCRIPT = "tts/server.py"
 
 /**
- * The service sees the models folder, and writes only where the media goes.
+ * The service sees the models folder, writes only where the media goes, and reads recordings to clone from
+ * the uploads too.
  */
 const service = createPythonService({
   name: "voice",
@@ -41,6 +44,8 @@ const service = createPythonService({
     path.dirname(path.resolve(TTS.modelDir)),
     "--output-root",
     path.resolve(COMFY.outputDir, MEDIA_FOLDER),
+    "--input-root",
+    path.resolve(COMFY.inputDir, MEDIA_FOLDER),
     "--device",
     TTS.device
   ],
@@ -51,10 +56,14 @@ const service = createPythonService({
 /**
  * Whether a folder holds a model of its family, judged by the files that family's loader reads.
  */
+const isQwenModel = (files: string[]) =>
+  files.includes("model.safetensors") && files.includes("speech_tokenizer")
+
 const IS_MODEL: Record<Media.VoiceFamily, (files: string[]) => boolean> = {
-  qwen: (files) =>
-    files.includes("model.safetensors") && files.includes("speech_tokenizer"),
-  voxcpm: (files) => files.includes("model.safetensors") && files.includes("audiovae.pth")
+  "qwen": isQwenModel,
+  "qwen-base": isQwenModel,
+  "voxcpm": (files) =>
+    files.includes("model.safetensors") && files.includes("audiovae.pth")
 }
 
 /**
@@ -185,6 +194,15 @@ export async function runVoiceJob(
   )
   const saved: AssetInsertValues[] = []
 
+  // A recording to clone is the job's one input (an upload); the engine reads it where it runs
+  const [recording] = await db
+    .select({ root: schema.assets.root, path: schema.assets.path })
+    .from(schema.jobInputs)
+    .innerJoin(schema.assets, eq(schema.assets.id, schema.jobInputs.assetId))
+    .where(eq(schema.jobInputs.jobId, job.id))
+    .limit(1)
+  const reference = recording ? await sendEngineFile(recording) : null
+
   try {
     const events = service.stream<VoiceEvent>("/generate", {
       model: params.model,
@@ -194,7 +212,9 @@ export async function runVoiceJob(
         file: engineFilePath("output", files[index])
       })),
       description: params.description,
-      seed: params.seed
+      seed: params.seed,
+      reference,
+      reference_text: reference ? (params.referenceText ?? "") : ""
     })
 
     for await (const event of events) {

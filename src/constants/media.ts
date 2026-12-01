@@ -256,8 +256,16 @@ export const VOICE_MAX_LINE_LENGTH = 160
  */
 export const VOICE_FAMILIES = [
   "voxcpm",
-  "qwen"
+  "qwen",
+  "qwen-base"
 ] as const satisfies readonly Media.VoiceFamily[]
+
+/**
+ * How long a recording to clone can be. A clean 5 to 15 seconds of one speaker is what the models want;
+ * a longer upload is cut to this length in the browser.
+ */
+export const VOICE_REFERENCE_MAX_SECONDS = 30
+export const VOICE_REFERENCE_TEXT_MAX = 500
 
 type VoicePreset = { id: string; label: string; description: string }
 
@@ -294,23 +302,34 @@ export const VOICE_PRESETS: readonly VoicePreset[] = [
 
 /**
  * What the Voice form says about a family: which languages its script can be in, what to write as a
- * description, and what the description can and can't do.
+ * description, what the description can and can't do, and what it does with a recording to clone.
  */
 export const VOICE_FAMILY_NOTES: Record<
   Media.VoiceFamily,
-  { languages: string; placeholder: string; hint: string }
+  { languages: string; placeholder: string; hint: string; reference: string }
 > = {
-  qwen: {
+  "qwen": {
     languages: "Japanese",
     placeholder:
       "Who is speaking, in plain words: age, gender, how high or low the voice is, the mood, the pace.",
-    hint: "The voice is made up from the description, so it can be anyone: a girl, an old man, a narrator. Every line is made up afresh, so the lines of one job can differ a little."
+    hint: "The voice is made up from the description, so it can be anyone: a girl, an old man, a narrator. Every line is made up afresh, so the lines of one job can differ a little.",
+    reference:
+      "Qwen3-TTS VoiceDesign only makes voices up. To clone a recording, pick Qwen3-TTS Base or VoxCPM2."
   },
-  voxcpm: {
+  "qwen-base": {
+    languages: "Japanese",
+    placeholder: "Not used: Qwen3-TTS Base speaks in the recording's voice.",
+    hint: "Qwen3-TTS Base can't make a voice up: it speaks in the voice of the recording above, and the description isn't used.",
+    reference:
+      "Needed: every line is spoken in this voice. With what the recording says written below, the clone is closer."
+  },
+  "voxcpm": {
     languages: "Japanese, Thai and 28 more",
     placeholder:
       "Who is speaking, in plain words: age, gender, how high or low the voice is, the mood, the pace.",
-    hint: "The voice is made up from the description, so it can be anyone. The first line sets the voice and the other lines copy it. The model works out the script's language by itself."
+    hint: "The voice is made up from the description, so it can be anyone. The first line sets the voice and the other lines copy it. The model works out the script's language by itself.",
+    reference:
+      "Optional: with a recording, every line is spoken in its voice and the description isn't used. With what it says written below, the clone is closer."
   }
 }
 

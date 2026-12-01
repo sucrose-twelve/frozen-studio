@@ -89,10 +89,12 @@ declare namespace Media {
   }
 
   /**
-   * The families of voice model. They differ in what a description can ask for, and each is loaded and
-   * spoken with in its own way; which one a model folder belongs to is read from its name (`voiceFamily`).
+   * The families of voice model. They differ in what a description can ask for and whether they can clone
+   * a recording, and each is loaded and spoken with in its own way; which one a model folder belongs to is
+   * read from its name (`voiceFamily`). `qwen` is Qwen3-TTS VoiceDesign, which only makes voices up, and
+   * `qwen-base` Qwen3-TTS Base, which only clones.
    */
-  export type VoiceFamily = "qwen" | "voxcpm"
+  export type VoiceFamily = "qwen" | "qwen-base" | "voxcpm"
 
   /**
    * A voice job speaks its prompt, one clip per line.
@@ -110,6 +112,11 @@ declare namespace Media {
      */
     description: string
     seed: number
+    /**
+     * What is said in the recording the voice is cloned from (the job's one input, an audio upload), which
+     * makes the clone closer. Empty when not given, or when there is no recording; missing on older jobs.
+     */
+    referenceText?: string
   }
 
   /**

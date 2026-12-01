@@ -6,22 +6,24 @@
 # encoder at about 40 MB/s (over 5 minutes, with or without mmap). From the pod's disk the same loads take
 # seconds.
 #
-# Everything is copied after every start, in the order it is most likely wanted (about 8 minutes in all):
+# Everything is copied after every start, in the order it is most likely wanted (about 9 minutes in all):
 #
 #   1. ComfyUI's image models (and the LoRAs, VAEs, BiRefNet)   the studio's first job
 #   2. the voice models                                          voice jobs and spoken chat replies
-#   3. the caption models
-#   4. ComfyUI's video models (LTX 2.5 and its Gemma encoder)    the largest, and the least used
+#   3. the chat models                                           replies, and translating what is spoken
+#   4. the caption models
+#   5. ComfyUI's video models (LTX 2.5 and its Gemma encoder)    the largest, and the least used
 #
 # A job that comes before its models are copied still runs, from the volume, only slower.
 #
-# - The voice and caption models, whole folders: the agent starts those services on the copy once it is
-#   whole (its .complete marker), and on the volume until then.
-# - ComfyUI's models, file by file: each is copied under a temporary name and renamed when whole (a rename
-#   on the pod's disk is atomic), and ComfyUI looks in the copy before the volume (start.sh's
-#   extra_model_paths.yaml), so it only ever finds whole copies and takes each one as soon as it is there.
-#
-# Chat models stay on the volume: llama-server reads its GGUF in large blocks, 22 GB in 79 s.
+# Every model is copied under a temporary name and renamed when whole (a rename on the pod's disk is atomic),
+# so nothing ever finds half a copy:
+# - The voice and caption models, folder by folder: the agent starts those services on the copy once every
+#   folder is there, and moves a service that started on the volume onto it once it is idle.
+# - The chat models, file by file: the agent starts llama-server on the copy of its file when there is one.
+#   From the volume a 22 GB model loaded in 79 s on a quiet pod, and in 141 s while the copies ran.
+# - ComfyUI's models, file by file: ComfyUI looks in the copy before the volume (start.sh's
+#   extra_model_paths.yaml), so it takes each file as soon as it is there.
 #
 # start.sh runs this in the background on every start; what is already copied is kept.
 
@@ -30,18 +32,23 @@ set -euo pipefail
 MODELS=${FROZEN_MODELS:-/workspace_global/frozen/models}
 CACHE=${FROZEN_CACHE:-/opt/frozen-cache}
 
-# A whole service folder: tts or caption
+# A service's model folders (tts or caption), one model at a time: each is copied under a temporary name and
+# renamed when whole, so a model put on the volume later is copied on the next run too
 stage_folder() {
-  local kind=$1 started
-  [ -f "$CACHE/$kind/.complete" ] && return
+  local kind=$1 started copied=0 model
   [ -d "$MODELS/$kind" ] || return
-
   started=$(date +%s)
-  rm -rf "${CACHE:?}/$kind"
   mkdir -p "$CACHE/$kind"
-  cp -r "$MODELS/$kind/." "$CACHE/$kind/"
-  touch "$CACHE/$kind/.complete"
-  echo "Copied the $kind models in $(($(date +%s) - started)) s"
+
+  for model in "$MODELS/$kind"/*/; do
+    model=$(basename "$model")
+    [ -d "$CACHE/$kind/$model" ] && continue
+    rm -rf "${CACHE:?}/$kind/.$model.partial"
+    cp -r "$MODELS/$kind/$model" "$CACHE/$kind/.$model.partial"
+    mv "$CACHE/$kind/.$model.partial" "$CACHE/$kind/$model"
+    copied=$((copied + 1))
+  done
+  echo "Copied $copied $kind models in $(($(date +%s) - started)) s"
 }
 
 # ComfyUI's model files, the video ones (LTX, its Gemma encoder) or all the others
@@ -82,8 +89,26 @@ stage_comfy() {
   echo "Copied $copied ComfyUI $([ "$want_video" = 1 ] && echo video || echo image) files in $(($(date +%s) - started)) s"
 }
 
+stage_files() {
+  local kind=$1 started copied=0 source target
+  [ -d "$MODELS/$kind" ] || return
+  started=$(date +%s)
+  mkdir -p "$CACHE/$kind"
+
+  for source in "$MODELS/$kind"/*; do
+    [ -f "$source" ] || continue
+    target="$CACHE/$kind/$(basename "$source")"
+    [ -f "$target" ] && [ "$(stat -c %s "$target")" = "$(stat -c %s "$source")" ] && continue
+    cp "$source" "$target.partial"
+    mv "$target.partial" "$target"
+    copied=$((copied + 1))
+  done
+  echo "Copied $copied $kind models in $(($(date +%s) - started)) s"
+}
+
 stage_comfy 0
 stage_folder tts
+stage_files chat
 stage_folder caption
 stage_comfy 1
 echo "Every model is on the pod's disk"

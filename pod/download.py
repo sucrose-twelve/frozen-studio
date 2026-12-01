@@ -68,6 +68,10 @@ MODELS = {
         "openbmb/VoxCPM2",
         [(None, "tts/VoxCPM2")],
     ),
+    "voice-clone": (
+        "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+        [(None, "tts/Qwen3-TTS-12Hz-1.7B-Base")],
+    ),
 }
 
 CHUNK = 8 * 1024 * 1024

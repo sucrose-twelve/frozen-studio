@@ -151,8 +151,25 @@ export async function createJob(input: unknown) {
       const result = toVoiceParams(data, engine?.models ?? null)
       if (!result.ok) return { ok: false as const, message: result.message }
 
+      // The recording to clone is the job's one input, like an image job's references
+      if (data.reference) {
+        const [recording] = await db
+          .select({ kind: schema.assets.kind })
+          .from(schema.assets)
+          .where(eq(schema.assets.id, data.reference))
+          .limit(1)
+        if (recording?.kind !== "audio") {
+          return { ok: false as const, message: "That recording is gone. Add it again." }
+        }
+      }
+
       drafts = [
-        { kind: "voice", prompt: data.prompt, params: result.params, references: [] }
+        {
+          kind: "voice",
+          prompt: data.prompt,
+          params: result.params,
+          references: data.reference ? [data.reference] : []
+        }
       ]
       break
     }

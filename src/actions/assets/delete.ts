@@ -83,7 +83,9 @@ export async function deleteAsset(input: unknown) {
   await Promise.all(
     doomed.map((result) => {
       const filePath = assetFilePath(result)
-      return filePath ? fs.promises.rm(filePath, { force: true }) : undefined
+      return filePath
+        ? fs.promises.rm(/* turbopackIgnore: true */ filePath, { force: true })
+        : undefined
     })
   )
 

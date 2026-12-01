@@ -283,10 +283,11 @@ Voice jobs don't touch ComfyUI. `runVoiceJob` (`worker/voice.ts`) talks to
 | `POST /generate` | Speaks `lines` (`{ text, file }`) with one `description` and `seed`; streams one JSON event per line |
 | `POST /unload`   | Drops the model, and its VRAM, until the next `/generate`                                            |
 
-- **Two families of model** (`Media.VoiceFamily`, read from the folder's name by
-  `voiceFamily`): VoxCPM2 (the default) and Qwen3-TTS VoiceDesign. Each is an `Engine`
-  class in `server.py` (how it loads, how it speaks a line), and a request names the one
-  its model needs (`engine`). Both run from one Python environment, `tts/.venv-design`
+- **Three families of model** (`Media.VoiceFamily`, read from the folder's name by
+  `voiceFamily`): VoxCPM2 (the default), Qwen3-TTS VoiceDesign (`qwen`) and Qwen3-TTS Base
+  (`qwen-base`, a folder with "Base" in its name). Each is an `Engine` class in
+  `server.py` (how it loads, how it speaks a line), and a request names the one its model
+  needs (`engine`). All run from one Python environment, `tts/.venv-design`
   (`TTS_PYTHON`).
 - **GPU or CPU** (`TTS_DEVICE`, passed as `--device`): `cuda` loads on the GPU when there
   is one, `cpu` keeps the models in RAM. The service on the CPU is created with
@@ -319,8 +320,26 @@ Voice jobs don't touch ComfyUI. `runVoiceJob` (`worker/voice.ts`) talks to
   `VOICE_FAMILY_NOTES`.
 - **One job, one speaker.** Every line gets the same seed, but a voice made up twice from
   one description is two voices, so VoxCPM2 only designs the first line and clones its
-  clip for the rest (`VoxCpmEngine`); Qwen3-TTS would need its cloning model for that,
-  which isn't set up, and its lines can differ a little.
+  clip for the rest (`VoxCpmEngine`); VoiceDesign can't clone, and its lines can differ a
+  little.
+- **Cloning a recording.** A voice job can bring a recording (`reference`, an audio upload
+  kept as the job's one input, so Reroll and Reuse settings carry it) and what is said in
+  it (`params.referenceText`). What a family does with it is `voiceCloning`: VoxCPM2
+  clones it when it is there (the description is then unused), Qwen3-TTS Base needs it
+  (`QwenCloneEngine`, which can't make a voice up), VoiceDesign refuses it. The validator
+  enforces this, and the form says it (`VOICE_FAMILY_NOTES.reference`). With the text both
+  clone closer: VoxCPM2 continues from the clip (`prompt_wav_path` + `prompt_text`), Qwen
+  uses its ICL mode; without it, Qwen takes the voice print alone. The browser re-encodes
+  a recording to 16-bit mono WAV and cuts it to `VOICE_REFERENCE_MAX_SECONDS`
+  (`prepareRecording`); `/api/uploads` takes it beside images (`readWavSeconds`). The
+  service reads references from `--output-root` (earlier clips) and `--input-root`
+  (uploads) only. Qwen Base is left out of a character's voice models: a character's
+  sample is made up from its description.
+- **VoxCPM2 retries a line that runs long** (`VOXCPM_RETRY_RATIO`, 3.0 rather than the
+  library's 6.0): a short line cloned without its transcript ran on for 22 s instead of 4.
+- **A load says it is still loading** every 30 s (`emit_while`, in both Python services):
+  the worker's fetch, in Bun, ends a response that stays quiet for 5 minutes, and a model
+  read from a busy pod volume took longer.
 - **The text** goes in as it is. Qwen3-TTS is told the script is Japanese; VoxCPM2 works
   the language out. Each clip is normalised to one peak level.
 - **Python packages** are in `tts/requirements.txt`, with the reason next to each pin that
@@ -553,20 +572,24 @@ llama-server.
   atomically, hence the archive and its `runtime.ok` marker.
 - **Models load from a copy on the pod's disk.** The volume (a FUSE mount of object
   storage, no page cache) copies a file at about 350 MB/s, but a model load's many small
-  reads crawl: VoxCPM2 took 110 s, and ComfyUI read an 18 GB text encoder at 40 MB/s (over
-  5 minutes; `--disable-mmap` didn't help). `pod/stage.sh` copies the models to the pod's
-  disk in the background after every start, everything, in the order it is most likely
-  wanted: ComfyUI's image files (models, encoders, VAEs, LoRAs, BiRefNet), the voice
-  folder, the caption folder, then ComfyUI's video files (LTX 2.5, its Gemma encoder).
-  ComfyUI's files go one by one, each renamed into place when whole, and its
-  `extra_model_paths.yaml` (written by `start.sh`) lists the copy before the volume, so it
-  takes each file from the disk as soon as it is there; the agent starts the voice and
-  caption services on their copy once it is whole (`.complete`). A job that comes first
-  still runs, from the volume, only slower. Copying everything takes about 8 minutes on an
-  L40S; the first MOSS-Image job from the copy took 36 s. llama-server reads its GGUF in
-  large blocks (22 GB in 79 s) and stays on the volume. That is why `POD_DISK_GB` is 200.
+  reads crawl: VoxCPM2 took 110 to 351 s, ComfyUI read an 18 GB text encoder at 40 MB/s
+  (over 5 minutes; `--disable-mmap` didn't help), and the 22 GB chat model took 79 to 141
+  s. `pod/stage.sh` copies everything to the pod's disk in the background after every
+  start, in the order it is most likely wanted: ComfyUI's image files, the voice models,
+  the chat models, the caption models, then ComfyUI's video files (LTX 2.5, its Gemma
+  encoder); about 9 minutes on an L40S. Each model is copied under a temporary name and
+  renamed into place when whole, so whatever finds it in the copy finds it whole, and each
+  engine looks there first: ComfyUI through `extra_model_paths.yaml` (written by
+  `start.sh`, the copy listed first), the voice and caption services through a second
+  `--models-root` (the agent passes the copy, then the volume, and the service takes the
+  first that has the folder, at every load), llama-server through the agent picking the
+  copy of its file. A service started before its copy was there moves onto it at its next
+  load, without a restart. A job that comes first still runs, from the volume, only
+  slower. From the copy: the first MOSS-Image job took 36 s, llama-server loaded in about
+  9 s and VoxCPM2 in 34 s (a spoken chat reply: 80 s, against 523 s from the volume).
   Copying only what a job asks for, when it asks, would make that job wait for the copy
-  instead; the whole set costs nothing but disk while the pod runs.
+  instead; the whole set costs nothing but disk while the pod runs, so `POD_DISK_GB`
+  is 200.
 - **Versions match the PC's** (pinned in `setup.sh`), so a job does the same on both.
 - sd.cpp stays on the PC.
 

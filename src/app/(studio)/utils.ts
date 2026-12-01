@@ -51,7 +51,9 @@ export const VOICE_FORM_DEFAULTS: VoiceValidator = {
   prompt: "",
   voice: FIRST_VOICE?.id ?? VOICE_CUSTOM,
   description: FIRST_VOICE?.description ?? "",
-  seed: null
+  seed: null,
+  reference: null,
+  referenceText: ""
 }
 
 export const CAPTION_FORM_DEFAULTS: CaptionValidator = {
@@ -99,7 +101,12 @@ export function resultFacts(job: JobDetail, asset: AssetView) {
 export function voiceFacts(job: JobDetail) {
   const facts: string[] = []
   if (job.params.kind === "voice") {
-    facts.push(voiceLabel(job.params.voice), `seed ${job.params.seed}`)
+    // A job with a recording spoke in its voice, whatever preset the form was left on
+    const isCloned = job.inputs.some((input) => input.kind === "audio")
+    facts.push(
+      isCloned ? "Cloned voice" : voiceLabel(job.params.voice),
+      `seed ${job.params.seed}`
+    )
   }
   if (job.startedAt && job.finishedAt) {
     facts.push(formatElapsed(job.finishedAt - job.startedAt))

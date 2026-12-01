@@ -128,7 +128,8 @@ function coverOf(assets: AssetRow[], firstInput: AssetView | undefined) {
     images.find((asset) => asset.role === "output") ??
     images.find((asset) => asset.role === "cutout")
 
-  return own ? toAssetView(own) : (firstInput ?? null)
+  // A voice job's input is a recording, which can't stand for it as a picture
+  return own ? toAssetView(own) : firstInput?.kind === "image" ? firstInput : null
 }
 
 /**

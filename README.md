@@ -96,8 +96,10 @@ an environment of about 7 GB, and the models:
 [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2), 4.6 GB, the one the Voice form starts
 on, and
 [Qwen3-TTS VoiceDesign](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign), 4.2
-GB, which can be left out. Restart the worker afterwards; the Voice form unlocks once it
-sees an environment and a model in place, and lists every model whose folder is in
+GB, and [Qwen3-TTS Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base), 4.5 GB,
+which clones a recording (`download_model.py qwen-base`); both can be left out. VoxCPM2
+clones a recording too. Restart the worker afterwards; the Voice form unlocks once it sees
+an environment and a model in place, and lists every model whose folder is in
 `tts/models`. There is nothing to start by hand.
 
 ### stable-diffusion.cpp (optional)

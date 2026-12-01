@@ -4,6 +4,7 @@ Python:
 
     tts/.venv-design/Scripts/python.exe tts/download_model.py           VoxCPM2, about 4.7 GB
     tts/.venv-design/Scripts/python.exe tts/download_model.py qwen      Qwen3-TTS VoiceDesign, about 4.2 GB
+    tts/.venv-design/Scripts/python.exe tts/download_model.py qwen-base Qwen3-TTS Base (cloning), about 4.5 GB
 
 Only the files the service loads are fetched; sample audio and the like are left out.
 """
@@ -16,6 +17,7 @@ from huggingface_hub import snapshot_download
 # name -> repository on Hugging Face, and which of its files to take (None for all of them)
 MODELS = {
     "qwen": ("Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign", None),
+    "qwen-base": ("Qwen/Qwen3-TTS-12Hz-1.7B-Base", None),
     "voxcpm": ("openbmb/VoxCPM2", None),
 }
 
