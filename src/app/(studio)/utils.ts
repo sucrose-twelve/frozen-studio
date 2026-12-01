@@ -15,6 +15,7 @@ import {
 } from "@/constants"
 import { imageEngine } from "@/libs/image-model"
 import { formatElapsed } from "@/libs/utils"
+import { voiceLabel } from "@/libs/voice-model"
 
 /**
  * The Image form before a model is picked. Its sampling is the default family's; picking a model of
@@ -84,6 +85,21 @@ export function resultFacts(job: JobDetail, asset: AssetView) {
     if (params.lora) facts.push(`LoRA ${params.lora.strength}`)
     if (imageEngine(params.textEncoder) === "sdcpp") facts.push("sd.cpp")
     facts.push(`seed ${params.seed}`)
+  }
+  if (job.startedAt && job.finishedAt) {
+    facts.push(formatElapsed(job.finishedAt - job.startedAt))
+  }
+
+  return facts
+}
+
+/**
+ * The facts worth a chip under a voice job: its voice, the seed and the run time.
+ */
+export function voiceFacts(job: JobDetail) {
+  const facts: string[] = []
+  if (job.params.kind === "voice") {
+    facts.push(voiceLabel(job.params.voice), `seed ${job.params.seed}`)
   }
   if (job.startedAt && job.finishedAt) {
     facts.push(formatElapsed(job.finishedAt - job.startedAt))

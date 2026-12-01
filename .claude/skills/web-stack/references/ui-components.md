@@ -85,7 +85,9 @@ two controls beside them. Use them; don't restyle per form.
 Buttons that act on one result live in `asset-buttons.tsx` (`DownloadButton`,
 `FavoriteButton`); `ResultActions` is the row under a result, and `DeleteJobButton` the
 delete with its confirmation. `VoiceClip` is one voice clip as a row (its line, a player,
-its buttons), shared by the studio's voice result and the gallery's voice list. A
+its buttons), shared by the studio's voice result and the gallery's viewer. The gallery
+shows voice as one `VoiceCard` per job (date, the start of the script, model, voice, clip
+count); a card opens the viewer, which lists every clip of the job. A
 caption's result is text (`caption-result.tsx`): each piece has a copy button, and its
 prompts go to the Image form as a `Prefill` with `prompt`, which changes the form's text
 and nothing else. Send a `Prefill` with `usePrefill`, not the store's `requestPrefill`: it

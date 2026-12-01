@@ -7,6 +7,7 @@ import { assetColumns, jobColumns } from "@/drizzle/table-columns"
 import { lastPageOf, toPagination } from "@/drizzle/utils"
 import { jobDetails, scriptLines } from "@/libs/job"
 import { assetFileName } from "@/libs/media"
+import { voiceLabel } from "@/libs/voice-model"
 
 /**
  * An asset as the browser sees it: addressed by id (`url`), never by its path on disk.
@@ -58,9 +59,6 @@ export type GalleryItem = {
   asset: AssetView
   jobId: string
   jobKind: Media.JobKind
-  /**
-   * The job's prompt, or for a voice clip the one line it speaks.
-   */
   prompt: string
   /**
    * How many results of the same job the gallery holds, this one included. Deleting the job takes them all.
@@ -280,13 +278,15 @@ export async function readAssets(ids: string[]): Promise<AssetView[]> {
  * keeps `router.refresh()` working: a deleted job or a new result shows without the pages drifting apart.
  * `currentPage` is the last page loaded, `nextPage` whether there is another.
  *
- * @param query.kind - Images or voice clips, or `"cutout"`: the transparent copies, whichever kind
- *   of job made them. They are images too, and are left out of `"image"` so each shows once
+ * Voice clips are listed by job instead (`readVoiceGallery`).
+ *
+ * @param query.kind - Images, or `"cutout"`: the transparent copies, whichever kind of job made them.
+ *   They are images too, and are left out of `"image"` so each shows once
  * @param query.favorites - Only favorites
  */
 export async function readGallery(query: {
   page: number
-  kind: Media.GalleryKind
+  kind: Exclude<Media.GalleryKind, "audio">
   favorites: boolean
 }): Promise<Pagination<GalleryItem>> {
   const filter = and(
@@ -301,7 +301,7 @@ export async function readGallery(query: {
     ),
     query.kind === "cutout"
       ? eq(schema.assets.role, "cutout")
-      : and(eq(schema.assets.kind, query.kind), ne(schema.assets.role, "cutout")),
+      : and(eq(schema.assets.kind, "image"), ne(schema.assets.role, "cutout")),
     query.favorites ? eq(schema.assets.isFavorite, true) : undefined
   )
 
@@ -351,13 +351,106 @@ export async function readGallery(query: {
     asset: toAssetView(row.asset),
     jobId: row.job.id,
     jobKind: row.job.kind,
-    prompt:
-      row.asset.kind === "audio"
-        ? (scriptLines(row.job.prompt)[row.asset.position] ?? row.job.prompt)
-        : row.job.prompt,
+    prompt: row.job.prompt,
     jobResults: resultsByJob.get(row.job.id) ?? 1,
     setSize: resultsByRole.get(`${row.job.id}:${row.asset.role}`) ?? 1
   }))
+
+  return toPagination(data, total, page, GALLERY_PAGE_SIZE)
+}
+
+export type VoiceGalleryItem = {
+  jobId: string
+  /**
+   * The clip the card opens the viewer with (`?asset=`): the first favorite under the Favorites filter,
+   * else the first clip.
+   */
+  assetId: string
+  model: string
+  /**
+   * The preset's label, or "Custom".
+   */
+  voice: string
+  /**
+   * The lines of the script, one per clip.
+   */
+  lines: string[]
+  clips: number
+  favorites: number
+  createdAt: number
+}
+
+/**
+ * Voice jobs with at least one clip, newest first, one item per job: every page up to `query.page`, like
+ * `readGallery`. A job's clips are one script read in one voice, so the gallery shows them together.
+ *
+ * @param query.favorites - Only jobs with a favorite clip
+ */
+export async function readVoiceGallery(query: {
+  page: number
+  favorites: boolean
+}): Promise<Pagination<VoiceGalleryItem>> {
+  const clipFilter = and(
+    eq(schema.assets.kind, "audio"),
+    eq(schema.assets.role, "output"),
+    query.favorites ? eq(schema.assets.isFavorite, true) : undefined
+  )
+  const filter = and(
+    eq(schema.jobs.kind, "voice"),
+    inArray(
+      schema.jobs.id,
+      db.select({ id: schema.assets.jobId }).from(schema.assets).where(clipFilter)
+    )
+  )
+
+  const [{ total = 0 } = {}] = await db
+    .select({ total: count() })
+    .from(schema.jobs)
+    .where(filter)
+  const page = Math.min(Math.max(1, query.page), lastPageOf(total, GALLERY_PAGE_SIZE))
+
+  const jobs = await db
+    .select(pick(jobColumns, ["id", "prompt", "params", "createdAt"]))
+    .from(schema.jobs)
+    .where(filter)
+    .orderBy(desc(schema.jobs.createdAt))
+    .limit(page * GALLERY_PAGE_SIZE)
+
+  const jobIds = jobs.map((job) => job.id)
+  const clips =
+    jobIds.length > 0
+      ? await db
+          .select(pick(assetColumns, ["id", "jobId", "position", "isFavorite"]))
+          .from(schema.assets)
+          .where(
+            and(
+              inArray(schema.assets.jobId, jobIds),
+              eq(schema.assets.kind, "audio"),
+              eq(schema.assets.role, "output")
+            )
+          )
+          .orderBy(asc(schema.assets.position))
+      : []
+  const clipsByJob = groupBy(clips, (clip) => clip.jobId ?? "")
+
+  const data = jobs.flatMap((job) => {
+    const own = clipsByJob[job.id] ?? []
+    const opened = (query.favorites && own.find((clip) => clip.isFavorite)) || own[0]
+    if (!opened) return []
+
+    const params = job.params.kind === "voice" ? job.params : null
+
+    return {
+      jobId: job.id,
+      assetId: opened.id,
+      model: params?.model ?? "",
+      voice: params ? voiceLabel(params.voice) : "",
+      lines: scriptLines(job.prompt),
+      clips: own.length,
+      favorites: own.filter((clip) => clip.isFavorite).length,
+      createdAt: job.createdAt.getTime()
+    }
+  })
 
   return toPagination(data, total, page, GALLERY_PAGE_SIZE)
 }

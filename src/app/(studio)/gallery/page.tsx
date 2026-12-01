@@ -1,33 +1,30 @@
-import { Images, SquareArrowOutUpRight } from "@keyline-icons/react"
+import { Images } from "@keyline-icons/react"
 import { Star } from "@keyline-icons/react/fill"
 import type { Metadata } from "next"
 import Image from "next/image"
 import NextLink from "next/link"
 import { z } from "zod"
 
-import { readAssetJob, readGallery, type GalleryItem } from "@/actions/jobs/read"
+import {
+  readAssetJob,
+  readGallery,
+  readVoiceGallery,
+  type GalleryItem
+} from "@/actions/jobs/read"
 import { GALLERY_KINDS } from "@/constants"
 import { cls } from "@/libs/utils"
 
 import { DeleteAssetButton } from "../components/delete-asset-button"
-import { DeleteJobButton } from "../components/delete-job-button"
-import { VoiceClip } from "../components/voice-clip"
 import { aspectOf, isLastResultOf } from "../utils"
 import { GalleryFilters } from "./components/gallery-filters"
 import { GalleryLoader } from "./components/gallery-loader"
 import { GalleryViewer } from "./components/gallery-viewer"
+import { VoiceCard } from "./components/voice-card"
 import { queryValidator, type QueryValidator } from "./validator.nuqs"
 
 export const instant = false
 
 export const metadata: Metadata = { title: "Gallery" }
-
-/**
- * Where a result opens in the studio: its job on the canvas, with this result picked out.
- */
-function studioHref(item: GalleryItem) {
-  return `/?job=${item.jobId}&mode=${item.jobKind}&asset=${item.asset.id}`
-}
 
 /**
  * The gallery as it is, with one result open in the viewer: the filters and how far it has loaded stay, so
@@ -115,28 +112,10 @@ function GalleryTile({ item, href }: Readonly<{ item: GalleryItem; href: string 
 }
 
 /**
- * One voice clip: the same row the studio shows for it, so it can be read in full and played here, with a
- * way back into the studio and the delete button beside its own two.
- */
-function GalleryClip({ item }: Readonly<{ item: GalleryItem }>) {
-  return (
-    <VoiceClip clip={item.asset} text={item.prompt}>
-      <NextLink
-        href={studioHref(item)}
-        aria-label='Open in the studio'
-        title='Open in the studio'
-        className='text-muted hover:bg-surface-secondary hover:text-foreground grid size-8 place-items-center rounded-sm transition-colors'>
-        <SquareArrowOutUpRight size={15} strokeWidth={1.75} />
-      </NextLink>
-      <DeleteJobButton jobId={item.jobId} resultCount={item.jobResults} />
-    </VoiceClip>
-  )
-}
-
-/**
  * The finished results of one kind, newest first, loading the next page as the end comes into view.
- * Pictures are justified rows, and one opens in a viewer over the list (`?asset=`); voice clips are a
- * list, since what tells them apart is a line of text and its sound.
+ * Pictures are justified rows, and one opens in a viewer over the list (`?asset=`). Voice clips are
+ * cards, one per job, since a job's clips are one script read in one voice: a card opens the viewer with
+ * its first clip, and the viewer lists them all.
  *
  * The rows are plain flex wrapping, no measuring: each tile grows in proportion to its aspect, so a row's
  * tiles share one height and keep their shape at any width. The `::after` takes the free space of the last
@@ -146,10 +125,18 @@ export default async function Gallery({ searchParams }: NextSearchParams) {
   const query = queryValidator.parse(await searchParams)
   const assetId = z.uuid().safeParse(query.asset).success ? query.asset : null
 
-  const [page, viewed] = await Promise.all([
-    readGallery(query),
+  const [results, viewed] = await Promise.all([
+    query.kind === "audio"
+      ? readVoiceGallery(query).then((page) => ({ kind: "voice" as const, page }))
+      : readGallery({ ...query, kind: query.kind }).then((page) => ({
+          kind: "image" as const,
+          page
+        })),
     assetId ? readAssetJob(assetId) : null
   ])
+  const { page } = results
+  const isVoice = results.kind === "voice"
+  const noun = isVoice ? "job" : "result"
 
   return (
     <section className='max-w-9xl mx-auto flex w-full flex-col gap-6 px-5 py-8'>
@@ -157,34 +144,16 @@ export default async function Gallery({ searchParams }: NextSearchParams) {
         <div>
           <h1 className='text-2xl font-semibold tracking-tight'>Gallery</h1>
           <p className='text-muted mt-1 text-sm'>
-            {page.count === 1 ? "1 result" : `${page.count} results`}.{" "}
-            {query.kind === "audio"
-              ? "Play a clip here, or open it in the studio to reroll it or reuse its settings."
+            {page.count === 1 ? `1 ${noun}` : `${page.count} ${noun}s`}.{" "}
+            {isVoice
+              ? "Open one to play its clips, reroll it or reuse its settings; hover one to delete it."
               : "Open one to reroll it, reuse its settings, or send it on; hover one to delete it."}
           </p>
         </div>
         <GalleryFilters />
       </header>
 
-      {page.data.length > 0 && query.kind === "audio" ? (
-        <ul className='mx-auto flex w-full max-w-3xl flex-col gap-3'>
-          {page.data.map((item) => (
-            <li key={item.asset.id}>
-              <GalleryClip item={item} />
-            </li>
-          ))}
-        </ul>
-      ) : page.data.length > 0 ? (
-        <ul className='flex flex-wrap gap-1 [--row-height:20rem] after:grow-1000000'>
-          {page.data.map((item) => (
-            <GalleryTile
-              key={item.asset.id}
-              item={item}
-              href={viewerHref(query, item.asset.id)}
-            />
-          ))}
-        </ul>
-      ) : (
+      {page.data.length === 0 ? (
         <div className='use-panel flex flex-col items-center gap-2 py-24 text-center'>
           <p className='text-lg font-semibold'>Nothing here</p>
           <p className='text-muted text-sm'>
@@ -193,6 +162,26 @@ export default async function Gallery({ searchParams }: NextSearchParams) {
               : "Results of this kind show up here as soon as a job finishes."}
           </p>
         </div>
+      ) : results.kind === "voice" ? (
+        <ul className='grid grid-cols-[repeat(auto-fill,minmax(22rem,1fr))] gap-3'>
+          {results.page.data.map((item) => (
+            <VoiceCard
+              key={item.jobId}
+              item={item}
+              href={viewerHref(query, item.assetId)}
+            />
+          ))}
+        </ul>
+      ) : (
+        <ul className='flex flex-wrap gap-1 [--row-height:20rem] after:grow-1000000'>
+          {results.page.data.map((item) => (
+            <GalleryTile
+              key={item.asset.id}
+              item={item}
+              href={viewerHref(query, item.asset.id)}
+            />
+          ))}
+        </ul>
       )}
 
       <GalleryLoader hasMore={page.nextPage !== null} />

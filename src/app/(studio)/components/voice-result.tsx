@@ -5,9 +5,8 @@ import { useMemo } from "react"
 
 import type { JobDetail } from "@/actions/jobs/read"
 import { scriptLines } from "@/libs/job"
-import { formatElapsed } from "@/libs/utils"
-import { voiceLabel } from "@/libs/voice-model"
 
+import { voiceFacts } from "../utils"
 import { ResultActions } from "./result-actions"
 import { VoiceClip } from "./voice-clip"
 
@@ -27,17 +26,10 @@ export function VoiceResult({
   const lines = useMemo(() => scriptLines(job.prompt), [job.prompt])
   const clips = job.outputs
 
-  const facts = useMemo(() => {
-    const list = [clips.length === 1 ? "1 clip" : `${clips.length} clips`]
-    if (job.params.kind === "voice") {
-      list.push(voiceLabel(job.params.voice), `seed ${job.params.seed}`)
-    }
-    if (job.startedAt && job.finishedAt) {
-      list.push(formatElapsed(job.finishedAt - job.startedAt))
-    }
-
-    return list
-  }, [job, clips.length])
+  const facts = useMemo(
+    () => [clips.length === 1 ? "1 clip" : `${clips.length} clips`, ...voiceFacts(job)],
+    [job, clips.length]
+  )
 
   if (clips.length === 0) {
     return (
