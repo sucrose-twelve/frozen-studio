@@ -38,7 +38,6 @@ function RecentJob({
     <li className='shrink-0'>
       <button
         type='button'
-        title={job.prompt || JOB_KIND_LABELS[job.kind]}
         aria-label={`${JOB_KIND_LABELS[job.kind]} job, ${JOB_STATUS_LABELS[status]}`}
         aria-current={isCurrent}
         onClick={() => onSelect(job.id)}
