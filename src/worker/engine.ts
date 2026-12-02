@@ -35,7 +35,7 @@ import { findVoiceModels } from "./voice"
  */
 const DATABASE_CHECK_MS = 1_500
 
-const NO_COMFY_MODELS: ComfyModels = { image: null, cutout: null }
+const NO_COMFY_MODELS: ComfyModels = { image: null, cutout: null, upscale: null }
 
 /**
  * Model files change rarely (a download, a delete), and the VRAM counter costs a PowerShell start: both are

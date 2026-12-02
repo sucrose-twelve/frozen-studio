@@ -61,7 +61,8 @@ export const imageValidator = z
     lora: z.string().min(1).nullable(),
     loraStrength: z.number().min(LORA_STRENGTH.min).max(LORA_STRENGTH.max),
     seed,
-    shouldRemoveBackground: z.boolean()
+    shouldRemoveBackground: z.boolean(),
+    shouldUpscale: z.boolean()
   })
   .refine((value) => value.aspect !== null || value.references.length > 0, {
     error: "Pick a size, or add a reference image to follow",

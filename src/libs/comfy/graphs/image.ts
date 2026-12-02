@@ -2,6 +2,8 @@ import {
   IMAGE_DEFAULT_SAMPLERS,
   IMAGE_FAMILY_LABELS,
   IMAGE_FAMILY_SAMPLING,
+  IMAGE_UPSCALE_LONG_SIDE,
+  IMAGE_UPSCALE_SIZES,
   MOSS_EDIT_NEGATIVE
 } from "@/constants"
 import { imageFamily } from "@/libs/image-model"
@@ -329,9 +331,53 @@ function addImage(
 }
 
 /**
- * The workflow of an image job: generate, save, and optionally save a cut-out copy of every image.
+ * Enlarges an image batch with an upscale model, then scales it down to its final size with Lanczos.
  *
- * @throws {Error} When the image models are missing, or a text-to-image job has no size
+ * - The model (4x-AnimeSharp and the like) redraws at a fixed factor, usually 4×, which overshoots any
+ *   size the form offers; the second step brings it to the size asked for, sharper than scaling up alone.
+ * - With an aspect, the result is that aspect exactly (`IMAGE_UPSCALE_SIZES`): the drawn size is on a 32px
+ *   grid and a little off the ratio, so the difference is cropped from the edges. Without one (it followed
+ *   a reference), the long side is set and the shape kept.
+ *
+ * @returns The upscaled image batch
+ */
+function addUpscale(
+  builder: GraphBuilder,
+  image: NodeRef,
+  model: string,
+  aspect: Media.Aspect | null
+): NodeRef {
+  const upscaler = builder.add("UpscaleModelLoader", { model_name: model })
+  const enlarged = builder.add(
+    "ImageUpscaleWithModel",
+    { upscale_model: upscaler, image },
+    "Upscaling"
+  )
+
+  if (!aspect) {
+    return builder.add("ImageScaleToMaxDimension", {
+      image: enlarged,
+      upscale_method: "lanczos",
+      largest_size: IMAGE_UPSCALE_LONG_SIDE
+    })
+  }
+
+  const [width, height] = IMAGE_UPSCALE_SIZES[aspect]
+  return builder.add("ImageScale", {
+    image: enlarged,
+    upscale_method: "lanczos",
+    width,
+    height,
+    crop: "center"
+  })
+}
+
+/**
+ * The workflow of an image job: generate, optionally upscale, save, and optionally save a cut-out copy of
+ * every image. The cutout is made from the upscaled image, so the two stay the same size.
+ *
+ * @throws {Error} When the image models are missing, a text-to-image job has no size, or an upscale is
+ *   asked for without an upscale model
  */
 export function buildImageGraph(input: {
   jobId: string
@@ -349,9 +395,12 @@ export function buildImageGraph(input: {
   if (!size && references.length === 0) {
     throw new Error("An image without references needs a size")
   }
+  if (params.shouldUpscale && !models.upscale) {
+    throw new Error("Upscaling needs an upscale model in ComfyUI's upscale_models folder")
+  }
 
   const builder = new GraphBuilder()
-  const image = addImage(builder, models.image, {
+  const drawn = addImage(builder, models.image, {
     model: params.model,
     textEncoder: params.textEncoder ?? null,
     prompt,
@@ -365,6 +414,10 @@ export function buildImageGraph(input: {
     lora: params.lora ?? null,
     seed: params.seed
   })
+  const image =
+    params.shouldUpscale && models.upscale
+      ? addUpscale(builder, drawn, models.upscale.model, params.aspect)
+      : drawn
 
   const saved = builder.add(
     "SaveImage",

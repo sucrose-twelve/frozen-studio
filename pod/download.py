@@ -47,6 +47,10 @@ MODELS = {
         "Comfy-Org/BiRefNet",
         [("birefnet.safetensors", "comfyui/background_removal")],
     ),
+    "upscale": (
+        "Kim2091/AnimeSharp",
+        [("4x-AnimeSharp.safetensors", "comfyui/upscale_models")],
+    ),
     "chat": (
         "mradermacher/Huihui-Qwen3.8-27B-abliterated-i1-GGUF",
         [("Huihui-Qwen3.8-27B-abliterated.i1-Q6_K.gguf", "chat")],

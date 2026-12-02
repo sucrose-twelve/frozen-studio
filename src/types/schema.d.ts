@@ -83,6 +83,12 @@ declare namespace Media {
     lora?: { name: string; strength: number } | null
     seed: number
     shouldRemoveBackground: boolean
+    /**
+     * Redraws the result with the upscale model and scales it to `IMAGE_UPSCALE_LONG_SIDE` on its long
+     * side (`IMAGE_UPSCALE_SIZES`). `width` / `height` stay the size the model drew at. Jobs from before the
+     * option existed have none, and weren't upscaled.
+     */
+    shouldUpscale?: boolean
   }
 
   export type VideoResolution = 480 | 720
@@ -304,6 +310,10 @@ declare namespace Engine {
     image: Partial<Record<Media.ImageFamily, ImageModels>> | null
     video: VideoModels | null
     cutout: { model: string } | null
+    /**
+     * The model that enlarges an image job's results when it asks to be upscaled.
+     */
+    upscale: { model: string } | null
     voice: { models: string[] } | null
     caption: { models: string[] } | null
     /**

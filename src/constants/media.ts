@@ -88,6 +88,26 @@ export const IMAGE_SIZES: Record<
   "16:9": { standard: [1280, 736], large: [1664, 928], extra: [1792, 1024] }
 }
 
+/**
+ * The long side of an upscaled image, in pixels: 1920, so 16:9 comes out as 1080p.
+ */
+export const IMAGE_UPSCALE_LONG_SIDE = 1920
+
+/**
+ * An upscaled image's size per aspect, as `[width, height]`: the exact ratio at `IMAGE_UPSCALE_LONG_SIDE`.
+ * The sizes the model draws at are on a 32px grid and so a little off the ratio; the upscale crops the
+ * difference from the edges.
+ */
+export const IMAGE_UPSCALE_SIZES: Record<Media.Aspect, readonly [number, number]> = {
+  "1:1": [1920, 1920],
+  "3:4": [1440, 1920],
+  "2:3": [1280, 1920],
+  "9:16": [1080, 1920],
+  "4:3": [1920, 1440],
+  "3:2": [1920, 1280],
+  "16:9": [1920, 1080]
+}
+
 export const IMAGE_COUNTS = [1, 2, 4] as const
 
 /**

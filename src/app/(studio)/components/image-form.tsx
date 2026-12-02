@@ -28,6 +28,8 @@ import {
   IMAGE_SIZES,
   IMAGE_TIER_LABELS,
   IMAGE_TIERS,
+  IMAGE_UPSCALE_LONG_SIDE,
+  IMAGE_UPSCALE_SIZES,
   LORA_STRENGTH,
   MAX_REFERENCES
 } from "@/constants"
@@ -115,7 +117,8 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
     lora,
     loraStrength,
     seed,
-    shouldRemoveBackground
+    shouldRemoveBackground,
+    shouldUpscale
   ] = useWatch({
     control: form.control,
     name: [
@@ -130,7 +133,8 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
       "lora",
       "loraStrength",
       "seed",
-      "shouldRemoveBackground"
+      "shouldRemoveBackground",
+      "shouldUpscale"
     ]
   })
 
@@ -173,6 +177,8 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
   )
   const hasLoras = !!loras && loras.length > 0
   const hasCutoutModel = !!placeModels?.cutout
+  const hasUpscaleModel = !!placeModels?.upscale
+  const isUpscaling = shouldUpscale && hasUpscaleModel
   const hasReferences = references.length > 0
 
   const aspectOptions = useMemo<Option<AspectChoice>[]>(
@@ -182,9 +188,13 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
     ],
     [hasReferences]
   )
-  const sizeNote = aspect
+  const drawnSize = aspect
     ? IMAGE_SIZES[aspect][tier].join(" × ")
     : "Follows the first reference"
+  const upscaledSize = aspect
+    ? IMAGE_UPSCALE_SIZES[aspect].join(" × ")
+    : `${IMAGE_UPSCALE_LONG_SIDE} px long side`
+  const sizeNote = isUpscaling ? `${drawnSize} → ${upscaledSize}` : drawnSize
 
   const isPresetQuality = sampling.qualities.some((quality) => quality.steps === steps)
 
@@ -318,11 +328,20 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
     (isSelected: boolean) => form.setValue("shouldRemoveBackground", isSelected),
     [form]
   )
+  const handleUpscaleChange = useCallback(
+    (isSelected: boolean) => form.setValue("shouldUpscale", isSelected),
+    [form]
+  )
 
   const handleSubmit = useMemo(
     () =>
       form.handleSubmit(async (values) => {
-        const result = await createJob({ ...values, place })
+        // A switch left on for a side without the model is shown off, and is off
+        const result = await createJob({
+          ...values,
+          place,
+          shouldUpscale: values.shouldUpscale && hasUpscaleModel
+        })
         if (!result.ok) {
           toast.danger(result.message)
           return
@@ -330,7 +349,7 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
 
         void showJob(result.ids[0] ?? null)
       }),
-    [form, showJob, place]
+    [form, showJob, place, hasUpscaleModel]
   )
 
   useDefaultModel(models, model, handleModelChange)
@@ -386,7 +405,8 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
         lora: params.lora?.name ?? null,
         loraStrength: params.lora?.strength ?? LORA_STRENGTH.initial,
         seed: params.seed,
-        shouldRemoveBackground: params.shouldRemoveBackground
+        shouldRemoveBackground: params.shouldRemoveBackground,
+        shouldUpscale: params.shouldUpscale ?? false
       })
     } else if (prefill.references.length > 0) {
       // An edit follows the size of what it edits, unless told otherwise
@@ -516,6 +536,18 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
           </FieldRow>
         </div>
       </FormSection>
+
+      <SwitchField
+        label={`Upscale to ${IMAGE_UPSCALE_LONG_SIDE} px`}
+        description={
+          hasUpscaleModel
+            ? `Redraws the result at a larger size with ${modelLabel(placeModels?.upscale?.model ?? "")}, then fits it to ${upscaledSize}. 16:9 comes out as 1080p.`
+            : "Needs an upscale model in ComfyUI."
+        }
+        isSelected={isUpscaling}
+        isDisabled={!hasUpscaleModel}
+        onChange={handleUpscaleChange}
+      />
 
       <SwitchField
         label='Also save a cutout'

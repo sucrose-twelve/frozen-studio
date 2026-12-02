@@ -67,17 +67,22 @@ function preferring(names: string[], pattern: RegExp) {
  *   VAE. LoRAs with "moss" in their name are offered with them, except its edit LoRA, which is what
  *   lets the family take reference images
  * - Cutout: any model in `models/background_removal`
+ * - Upscale: any model in `models/upscale_models`, one made for anime first, since that is what the owner
+ *   draws
  *
  * @param place - Which ComfyUI to ask: this PC's or the pod's
  */
 export async function discoverModels(place: Engine.Place): Promise<ComfyModels> {
-  const [diffusion, textEncoders, vaes, loras, backgroundRemoval] = await Promise.all([
-    readComboOptions(place, "UNETLoader", "unet_name"),
-    readComboOptions(place, "CLIPLoader", "clip_name"),
-    readComboOptions(place, "VAELoader", "vae_name"),
-    readComboOptions(place, "LoraLoaderModelOnly", "lora_name"),
-    readComboOptions(place, "LoadBackgroundRemovalModel", "bg_removal_name")
-  ])
+  const [diffusion, textEncoders, vaes, loras, backgroundRemoval, upscalers] =
+    await Promise.all([
+      readComboOptions(place, "UNETLoader", "unet_name"),
+      readComboOptions(place, "CLIPLoader", "clip_name"),
+      readComboOptions(place, "VAELoader", "vae_name"),
+      readComboOptions(place, "LoraLoaderModelOnly", "lora_name"),
+      readComboOptions(place, "LoadBackgroundRemovalModel", "bg_removal_name"),
+      readComboOptions(place, "UpscaleModelLoader", "model_name")
+    ])
+  const [upscaler] = preferring(upscalers, /anime/i)
 
   const imageModels = diffusion.filter((name) => IMAGE_MODEL.test(name))
   // The int8 builds come first: they are the ones that fit a 16 GB card beside the model
@@ -113,6 +118,7 @@ export async function discoverModels(place: Engine.Place): Promise<ComfyModels> 
 
   return {
     image: image.qwen || image.moss ? image : null,
-    cutout: backgroundRemoval[0] ? { model: backgroundRemoval[0] } : null
+    cutout: backgroundRemoval[0] ? { model: backgroundRemoval[0] } : null,
+    upscale: upscaler ? { model: upscaler } : null
   }
 }

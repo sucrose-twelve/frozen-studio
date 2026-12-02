@@ -154,7 +154,7 @@ return builder.build()
 
 | File        | Builds                                                                                                                                                                              |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `image.ts`  | `addImage`, on the model's family: Qwen-Image 2.1 (text to image, an edit with references) or MOSS-Image (text to image, an edit with its edit LoRA). Optional LoRA and cutout copy |
+| `image.ts`  | `addImage`, on the model's family: Qwen-Image 2.1 (text to image, an edit with references) or MOSS-Image (text to image, an edit with its edit LoRA). Optional LoRA, upscale and cutout copy |
 | `video.ts`  | `buildFrameCutoutGraph`: an Animate job's frames (made by sd-cli, not ComfyUI) cut out on the pod's ComfyUI, saved as role `frame`                                                  |
 | `cutout.ts` | BiRefNet background removal for one image                                                                                                                                           |
 

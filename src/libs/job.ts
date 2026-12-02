@@ -11,6 +11,8 @@ import {
   CAPTION_STYLE_LABELS,
   IMAGE_SAMPLER_LABELS,
   IMAGE_SIZES,
+  IMAGE_UPSCALE_LONG_SIDE,
+  IMAGE_UPSCALE_SIZES,
   SPEECH_LANGUAGE_LABELS,
   STUDIO_MODES,
   VIDEO_SETTINGS
@@ -57,7 +59,8 @@ export function toImageParams(input: ImageValidator): Media.ImageParams {
     sampler: input.sampler,
     lora: input.lora ? { name: input.lora, strength: input.loraStrength } : null,
     seed: input.seed ?? randomSeed(),
-    shouldRemoveBackground: input.shouldRemoveBackground
+    shouldRemoveBackground: input.shouldRemoveBackground,
+    shouldUpscale: input.shouldUpscale
   }
 }
 
@@ -181,10 +184,14 @@ export function toCaptionParams(
 export function jobDetails(prompt: string, params: Media.JobParams): string[] {
   switch (params.kind) {
     case "image": {
-      const size =
+      const drawn =
         params.width && params.height
           ? `${params.width} × ${params.height}`
           : "Size of the first reference"
+      const upscaled = params.aspect
+        ? IMAGE_UPSCALE_SIZES[params.aspect].join(" × ")
+        : `${IMAGE_UPSCALE_LONG_SIDE} px long side`
+      const size = params.shouldUpscale ? `${drawn} → ${upscaled}` : drawn
       const images = params.count === 1 ? "1 image" : `${params.count} images`
       const sampler = params.sampler
         ? IMAGE_SAMPLER_LABELS[params.sampler]
