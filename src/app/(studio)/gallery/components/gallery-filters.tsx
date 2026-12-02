@@ -1,6 +1,6 @@
 "use client"
 
-import { ImageSparkles, Mic, Scissors, Star } from "@keyline-icons/react"
+import { FilmSparkles, ImageSparkles, Mic, Scissors, Star } from "@keyline-icons/react"
 import { useQueryStates } from "nuqs"
 import { useCallback, useMemo, useTransition } from "react"
 
@@ -10,10 +10,12 @@ import { KindSwitch, type KindItem, type KindToggle } from "../../components/kin
 import { galleryParsers } from "../validator.nuqs"
 
 /**
- * The same names and icons as the studio's mode switch: a voice clip is the "audio" kind of asset.
+ * The same names and icons as the studio's mode switch: an Animate result is the "video" kind of asset, a
+ * voice clip the "audio" kind.
  */
 const KIND_ITEMS: KindItem<Media.GalleryKind>[] = [
   { id: "image", label: JOB_KIND_LABELS.image, Icon: ImageSparkles },
+  { id: "video", label: JOB_KIND_LABELS.video, Icon: FilmSparkles },
   { id: "audio", label: JOB_KIND_LABELS.voice, Icon: Mic }
 ]
 
@@ -55,7 +57,7 @@ export function GalleryFilters() {
   return (
     <KindSwitch
       label='Kind'
-      className='w-64 max-w-full'
+      className='w-96 max-w-full'
       items={KIND_ITEMS}
       tool={CUTOUT_ITEM}
       toggles={toggles}

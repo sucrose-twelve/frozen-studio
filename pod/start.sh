@@ -6,7 +6,9 @@
 # 2. Starts ComfyUI, with its media folders on the pod's disk. It looks for each model in the copy stage.sh
 #    makes on the pod's disk first, and on the volume while that copy isn't there yet (much slower to load
 #    from, see stage.sh).
-# 3. Starts the agent (agent.py), which runs the voice, caption and chat services when the worker asks.
+# 3. Copies sd-cli (build-sdcpp.sh put it on the volume, which can't run programs) to the pod's disk.
+# 4. Starts the agent (agent.py), which runs the caption and chat services and Animate's sd-cli when the
+#    worker asks.
 #
 # The background programs get no stdin, so the SSH session that ran this can close.
 #
@@ -29,7 +31,15 @@ MODELS="$VOLUME/models"
 is_answering() { curl -fs -o /dev/null --max-time 2 "http://127.0.0.1:$1$2"; }
 
 mkdir -p "$MEDIA/input/frozen" "$MEDIA/output/frozen" "$LOGS" \
-  "$MODELS/comfyui" "$MODELS/tts" "$MODELS/caption" "$MODELS/chat"
+  "$MODELS/comfyui" "$MODELS/tts" "$MODELS/caption" "$MODELS/chat" "$MODELS/video"
+
+# Animate's sd-cli, when build-sdcpp.sh has put one on the volume
+SDCPP="$RUNTIME/sdcpp"
+if [ -f "$VOLUME/sdcpp/sd-cli" ] && [ ! -x "$SDCPP/sd-cli" ]; then
+  rm -rf "$SDCPP" && mkdir -p "$(dirname "$SDCPP")"
+  cp -r "$VOLUME/sdcpp" "$SDCPP"
+  chmod +x "$SDCPP/sd-cli"
+fi
 
 if [ ! -x "$RUNTIME/venv-comfy/bin/python" ]; then
   if [ ! -f "$VOLUME/runtime.ok" ]; then
@@ -80,12 +90,14 @@ fi
 
 if ! is_answering "$AGENT_PORT" /health; then
   echo "Starting the agent"
-  nohup python3 "$APP/pod/agent.py" --port "$AGENT_PORT" \
-    --runtime "$RUNTIME" --app "$APP" --models "$MODELS" --cache "$CACHE" --media "$MEDIA" --logs "$LOGS" \
+  # sd-cli's libraries sit beside it
+  LD_LIBRARY_PATH="$SDCPP${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" nohup python3 "$APP/pod/agent.py" \
+    --port "$AGENT_PORT" --runtime "$RUNTIME" --app "$APP" --models "$MODELS" --cache "$CACHE" \
+    --media "$MEDIA" --logs "$LOGS" --sdcpp "$SDCPP" \
     </dev/null >>"$LOGS/agent.log" 2>&1 &
 fi
 
-# The voice and caption models, copied to the pod's own disk in the background (stage.sh)
+# The models, copied to the pod's own disk in the background (stage.sh)
 if ! pgrep -f "^bash $APP/pod/stage.sh" >/dev/null; then
   FROZEN_MODELS="$MODELS" FROZEN_CACHE="$CACHE" nohup bash "$APP/pod/stage.sh" \
     </dev/null >>"$LOGS/stage.log" 2>&1 &

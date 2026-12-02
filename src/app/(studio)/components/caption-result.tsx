@@ -5,7 +5,8 @@ import { ImageSparkles, SlidersHorizontal } from "@keyline-icons/react"
 import { useCallback, useMemo } from "react"
 
 import type { JobDetail } from "@/actions/jobs/read"
-import { CAPTION_MODE_LABELS, CAPTION_STYLE_LABELS } from "@/constants"
+import { CAPTION_MODE_LABELS, CAPTION_STYLE_LABELS, PLACE_LABELS } from "@/constants"
+import { modelLabel } from "@/libs/model-name"
 import { formatElapsed } from "@/libs/utils"
 
 import { usePrefill } from "../hooks/use-prefill"
@@ -31,9 +32,10 @@ export function CaptionResult({ job }: Readonly<{ job: JobDetail }>) {
     const list: string[] = []
     if (job.params.kind === "caption") {
       list.push(
-        job.params.model,
+        modelLabel(job.params.model),
         isAnswer ? CAPTION_MODE_LABELS.answer : CAPTION_STYLE_LABELS[job.params.style]
       )
+      if (job.params.place === "pod") list.push(PLACE_LABELS.pod)
     }
     if (job.startedAt && job.finishedAt) {
       list.push(formatElapsed(job.finishedAt - job.startedAt))

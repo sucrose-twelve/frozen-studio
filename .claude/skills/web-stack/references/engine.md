@@ -6,7 +6,6 @@ Browser ──► Next.js app ──► Postgres   jobs, assets, job_inputs
    │ SSE        │  └────── Redis       frozen:queue · frozen:engine · frozen:events · frozen:control
    └────────────┘             ▲
                               │            ┌──► ComfyUI ──────────► images, cutouts
-                              │            ├──► sdcpp/ (sd-cli) ──► images: GGUF text encoders, Iris
                            Worker ─────────┼──► tts/server.py ────► voice clips
                                            ├──► caption/server.py ► descriptions and prompts
                                            └──► chat/ llama-server ► chat replies
@@ -17,16 +16,14 @@ Two processes share this repo:
 - The **app** (Next.js) validates input, writes rows, pushes job ids to Redis and reads
   results. It never calls an engine.
 - The **worker** (`bun run worker` → `tests/worker.spec.ts` → `src/worker/`) is the only
-  client of the engines. It runs one job at a time: one GPU, and the models don't fit side
-  by side.
+  client of the engines. It runs one job at a time per GPU, since the models don't fit
+  side by side: one lane for this PC and, with a pod, one for the pod, side by side (see
+  "Engines on a pod").
 
 And five engines do the generating:
 
 - **ComfyUI**, for image and cutout jobs. It is a separate program, started by hand or by
   `launcher/Frozen.ps1`; the worker waits for it and never starts or stops it.
-- **stable-diffusion.cpp** (`sdcpp/bin/sd-cli.exe`), for the image jobs ComfyUI can't run:
-  those with a text encoder that comes as a GGUF, which includes every Iris job. The
-  worker runs it once per job. See [stable-diffusion.cpp](#stable-diffusioncpp).
 - The **voice service** (`tts/server.py`), for voice jobs. It belongs to this project: the
   worker starts it when the first voice job arrives and stops it when it exits. See
   [the voice engine](#the-voice-engine).
@@ -79,11 +76,10 @@ publishes its text so far as `{ type: "chat", id, messageId, text }`.
 1. Parses the form with `jobValidator` (a union on `kind`).
 2. Turns the form into stored **params** (`toImageParams` / `toVoiceParams` /
    `toCaptionParams` in `@/libs/job`): resolves the pixel size, picks a random seed when
-   none was given, and drops options the engine can't honour (a cutout copy on
-   stable-diffusion.cpp).
+   none was given.
 3. Inserts the `jobs` row and its `job_inputs` (the reference images, in order).
-4. Pushes the id onto the queue and returns it, so the client can put the job on the
-   canvas.
+4. Pushes the id onto its lane's queue (`laneOf` in `@/libs/lane`) and returns it, so the
+   client can put the job on the canvas.
 
 `params` (`Media.JobParams`) is what actually ran, complete enough to run it again:
 "Reroll" copies it with a new seed, "Reuse settings" loads it back into the form. A cutout
@@ -156,10 +152,11 @@ return builder.build()
 - Shared pieces live in `shared.ts`: `outputPrefix`, `loadReference` (flattens
   transparency onto white, which the models need), `removeBackground`.
 
-| File        | Builds                                                                                                                                                                                                                   |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `image.ts`  | `addImage`, on the model's family: Qwen-Image 2.1 (text to image, an edit with references, a Turbo build on its fixed schedule) or MOSS-Image (text to image, an edit with its edit LoRA). Optional LoRA and cutout copy |
-| `cutout.ts` | BiRefNet background removal for one image                                                                                                                                                                                |
+| File        | Builds                                                                                                                                                                              |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `image.ts`  | `addImage`, on the model's family: Qwen-Image 2.1 (text to image, an edit with references) or MOSS-Image (text to image, an edit with its edit LoRA). Optional LoRA and cutout copy |
+| `video.ts`  | `buildFrameCutoutGraph`: an Animate job's frames (made by sd-cli, not ComfyUI) cut out on the pod's ComfyUI, saved as role `frame`                                                  |
+| `cutout.ts` | BiRefNet background removal for one image                                                                                                                                           |
 
 Rules that keep them honest:
 
@@ -168,30 +165,22 @@ Rules that keep them honest:
   (`params.model`). The Image form has a second one for the text encoder
   (`params.textEncoder`), since more than one build of it can be installed.
 - **The Image form runs more than one family** (`Media.ImageFamily`: Qwen-Image 2.1,
-  MOSS-Image, Iris). A file's family is read from its name (`imageFamily` in
+  MOSS-Image). A file's family is read from its name (`imageFamily` in
   `@/libs/image-model`), `Engine.Models.image` lists each family's models, text encoders,
   VAE and LoRAs, and `IMAGE_FAMILY_SAMPLING` holds how each is sampled and whether it can
   edit. Picking a model of another family resets the form's sampling to that family's. The
   order of `IMAGE_FAMILIES` is the order of the Model list, so its first installed family
   is the default: what the form starts on. A new family needs: its patterns in
   `discoverModels`, an entry in those constants, and an `add…Image` builder that
-  `addImage` dispatches to. One that runs on stable-diffusion.cpp instead is found in
-  `withSdCppModels` and given its arguments in `runSdCppJob`.
-- **A model that runs one way only says so in code, not in the form's values.** A Turbo
-  image model (`isTurboImageModel`, by file name) always gets `IMAGE_TURBO`: the builder
-  ignores the job's steps, CFG and sampler, `toImageParams` stores what really ran, and
-  the form shows those settings disabled. It can't edit (`canEditImages`), so the form and
-  `createJob` both refuse references with it.
+  `addImage` dispatches to.
 - **Editing is the family's to describe** (`editing` in `IMAGE_FAMILY_SAMPLING`): built in
-  (Qwen-Image), through an edit LoRA (MOSS-Image, `Engine.ImageModels.editLora`), or not
-  at all. The edit LoRA is found by `discoverModels` and added by the builder itself; it
-  is not one of the LoRAs the form offers. A family whose edits are sampled differently
-  says so too (`edit`), and the form swaps those settings in and out with the first and
-  the last reference (`imageSamplingDefaults`).
-- **GGUF files go through ComfyUI-GGUF's loaders** (`isGgufFile`), and only for diffusion
-  models. One written by stable-diffusion.cpp has no `general.architecture` and fails to
-  load until a copy with that field is made; a Qwen3-VL text encoder as GGUF loads but is
-  mistaken for another model's encoder, so `discoverModels` doesn't list those.
+  (Qwen-Image) or through an edit LoRA (MOSS-Image, `Engine.ImageModels.editLora`).
+  `canEditImages` has the last word: MOSS-Image is kept from editing for now (its edits
+  lost the reference's style), so the form and `createJob` both refuse references with it.
+  The edit LoRA is found by `discoverModels` and added by the builder itself; it is not
+  one of the LoRAs the form offers. A family whose edits are sampled differently says so
+  too (`edit`), and the form swaps those settings in and out with the first and the last
+  reference (`imageSamplingDefaults`).
 - **Model file names are never hard-coded.** `discoverModels()` (`comfy/discover.ts`) asks
   ComfyUI which files it has and matches them by pattern; the worker adds the voice and
   caption engines (`findVoiceModels`, `findCaptionModels`), and the result
@@ -205,43 +194,6 @@ Rules that keep them honest:
   workflow doesn't do.
 - Check a node's inputs against the running ComfyUI before using it:
   `curl -s http://127.0.0.1:8188/object_info/<NodeClass>`.
-
-## stable-diffusion.cpp
-
-A second image engine, for what ComfyUI can't do: read a Qwen3-VL text encoder from a GGUF
-file, and run Iris models. `runSdCppJob` (`worker/sdcpp.ts`) runs `sd-cli` once for the
-job.
-
-- **Which engine runs a job follows from its text encoder** (`imageEngine` in
-  `@/libs/image-model`): a GGUF one means stable-diffusion.cpp. There is no engine
-  setting; the form marks those encoders "sd.cpp" and says what picking one does.
-- **What it adds to `Engine.Models`** (`withSdCppModels`): those encoders, appended to the
-  Qwen family's list, and the whole Iris family, which has no VAE (`vae: null`) and whose
-  encoders are all GGUFs. `textEncodersFor` pairs a Turbo model in a GGUF file with the
-  GGUF encoders and nothing else (ComfyUI's only when there are none), and gives every
-  other Qwen model ComfyUI's encoders.
-- **Two ways to sample.** A Turbo model gets `IMAGE_TURBO` whatever the job says. Iris
-  gets the job's steps, CFG, sampler (`SAMPLER_NAMES` maps the form's names to the
-  program's) and negative prompt.
-- **Files are found by name** in the folders of `SDCPP_MODEL_DIRS`, searched with their
-  subfolders (`modelFiles`). With ComfyUI's models folder in that list, both engines use
-  one copy of the model and the VAE.
-- **One process per job.** It loads the models, draws every image of the job and exits, so
-  it holds no VRAM between jobs and `claimGpu(null)` clears the card for it first.
-  Canceling kills the process.
-- **Progress is read from its log**: stage lines become labels (`stageLabel`), and the
-  sampler's progress bars the count. Its bars drawn with `#` are file reads and ignored.
-- **No VAE tiling.** With `--vae-tiling` the decode took 16 seconds instead of 2 on a 16
-  GB card, and the largest size the form offers decodes without it.
-- **No cut-out copy**: that is made by ComfyUI inside the same workflow. `toImageParams`
-  drops the option for these jobs and the form says so.
-- **Not waited for like ComfyUI.** `runsOnComfy` is false for these jobs. Iris is listed
-  and runs with ComfyUI down; the Qwen models are only known while it is up.
-
-```sh
-sdcpp/bin/sd-cli.exe --list-devices     # which GPU it will use
-sdcpp/bin/sd-cli.exe --help
-```
 
 ## The Python services
 
@@ -356,8 +308,9 @@ curl -s -X POST http://127.0.0.1:8191/generate -H "Content-Type: application/jso
 ## The caption engine
 
 Caption jobs don't touch ComfyUI either. `runCaptionJob` (`worker/caption.ts`) talks to
-`caption/server.py`, which keeps a vision-language model (Ministral 3 8B, an uncensored
-fine-tune made for captioning) and listens on `127.0.0.1:<CAPTION_PORT>`:
+`caption/server.py`, which keeps a vision-language model (Huihui's abliterated Qwen3-VL
+4B, an uncensored fine-tune made for captioning) and listens on
+`127.0.0.1:<CAPTION_PORT>`:
 
 | Request         | Does                                                                                     |
 | --------------- | ---------------------------------------------------------------------------------------- |
@@ -398,7 +351,7 @@ fine-tune made for captioning) and listens on `127.0.0.1:<CAPTION_PORT>`:
 ```sh
 caption/.venv/Scripts/python.exe caption/server.py --models-root caption/models --image-root D:/tmp
 curl -s -X POST http://127.0.0.1:8192/caption -H "Content-Type: application/json" \
-  -d '{"model":"Ministral-3-8B-Uncensored-FP8","image":"D:/tmp/apple.png","mode":"prompts","style":"prose","prompt":""}'
+  -d '{"model":"Huihui-Qwen3-VL-4B-Instruct-abliterated","image":"D:/tmp/apple.png","mode":"prompts","style":"prose","prompt":""}'
 ```
 
 ## The chat engine
@@ -545,15 +498,40 @@ with (`COMFY_INPUT_DIR`, `COMFY_OUTPUT_DIR`), inside a `frozen/` subfolder
 
 ## Engines on a pod
 
-The engines can run on a rented GPU machine (a Runpod pod) instead of the PC: set
-`POD_URL` (`isPodMode` in `worker/pod.ts`). The app, Postgres, Redis, the worker and every
-media file stay on the PC; the pod runs ComfyUI, the voice and caption services and
-llama-server.
+Some engines can run on a rented GPU machine (a Runpod pod) beside the PC's: set `POD_URL`
+(`isPodMode` in `worker/pod.ts`). The app, Postgres, Redis, the worker and every media
+file stay on the PC; the pod runs a ComfyUI, the caption service and llama-server.
 
-- **One SSH tunnel carries everything**, on the same ports as when the engines run here
-  (`COMFY_URL`, `TTS_PORT`, `CAPTION_PORT`, `CHAT_PORT`), plus the pod's **agent**
-  (`pod/agent.py`, port 8195). Nothing listens on the pod's public side: Frozen has no
-  sign-in.
+- **Each job runs on one side** (`Engine.Place`, `placeOf` in `worker/place.ts`):
+
+  | Kind               | Where                                                                                                                                                                                |
+  | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+  | Voice, Cutout      | This PC only                                                                                                                                                                         |
+  | Image, Caption     | Either: `ImageParams.place` / `CaptionParams.place`, from the form's "Run on" switch (`PlaceSwitch`, remembered per form in the browser by `usePlace`); none (an old job) is this PC |
+  | Animate, Chat      | The pod only                                                                                                                                                                         |
+  | A message's speech | This PC, after the pod's chat model translates it (`needsPod`)                                                                                                                       |
+
+  The status carries both sides: `models` / `memory` / `isComfyOnline` are this PC's,
+  `podEngine` the pod's (`modelsOn(engine, place)` in `libs/place.ts` picks one). Every
+  ComfyUI call takes a place (`comfyUrl`), there is a websocket to each ComfyUI,
+  `claimGpu(place, user)` clears only that side's card, and a Python service is made for
+  one place (`createPythonService({ place })`; Caption has one per side). Only pod work
+  keeps the pod from going idle.
+
+- **Two lanes run side by side** (`worker/index.ts`): a Redis queue each
+  (`REDIS_KEYS.queues.local` / `.pod`), filled by `enqueueJobs` through `laneOf`, and a
+  loop each that takes one job at a time. A job holds a lock on every GPU it uses for its
+  whole run (`gpusOf`): its own side's, and both for a chat message's speech, which is
+  translated on the pod and spoken here, so it waits while this PC's lane is busy. Locks
+  are taken this PC's first, so the lanes can't wait on each other. ComfyUI runs are told
+  apart by prompt id (`watchers` in `comfy-socket.ts`), and the status lists every running
+  job (`runningJobIds`). A job on this PC doesn't wait for the pod to start, or behind a
+  pod job.
+- **One SSH tunnel carries the pod's engines**, each on its port moved by
+  `POD_PORT_OFFSET` (`podTunnelPort`: the pod's ComfyUI on 8188 answers here on 18188), so
+  this PC's ComfyUI and services keep their own ports, plus the pod's **agent**
+  (`pod/agent.py`, port 8195, as it is). Nothing listens on the pod's public side: Frozen
+  has no sign-in.
 - **The agent does what the worker can't do from here**: starts and stops the services
   (`startPodService` / `stopPodService`, called from `createPythonService` and
   `worker/llama.ts`), lists their models (`/models`, read into `findModelFolders` and
@@ -565,6 +543,14 @@ llama-server.
   `fetchEngineFile` brings each result into `COMFY_OUTPUT_DIR` here, where the app serves
   it as usual. Off a pod both are no-ops and `engineFilePath` is the local path. The pod's
   copies are a cache: deleting a job deletes the files here only.
+- **Uploads are the slow way.** One TCP connection from the owner's PC to a US pod has
+  moved 40 KB/s up (30 times slower than down), so a 3 MB reference takes over a minute.
+  `sendEngineFile` asks the agent first (`HEAD /files/...`) and skips a file the pod
+  already has at that size (an image it made, or one sent for an earlier job); an upload's
+  timeout grows with its size. While a file crosses, the tunnel's status checks queue
+  behind it, so a failed check then keeps the last answer (`isPodTransferring`). In pod
+  mode the header's memory chip shows the pod's memory, or nothing while it doesn't
+  answer.
 - **The pod's disk is wiped when it stops.** `pod/setup.sh` builds the environments and
   programs once and packs them onto the global volume (`/workspace_global/frozen`), where
   the models live too; `pod/start.sh` unpacks them and starts ComfyUI and the agent. The
@@ -576,22 +562,36 @@ llama-server.
   (over 5 minutes; `--disable-mmap` didn't help), and the 22 GB chat model took 79 to 141
   s. `pod/stage.sh` copies everything to the pod's disk in the background after every
   start, in the order it is most likely wanted: ComfyUI's image files, the voice models,
-  the chat models, the caption models, then ComfyUI's video files (LTX 2.5, its Gemma
-  encoder); about 9 minutes on an L40S. Each model is copied under a temporary name and
-  renamed into place when whole, so whatever finds it in the copy finds it whole, and each
-  engine looks there first: ComfyUI through `extra_model_paths.yaml` (written by
-  `start.sh`, the copy listed first), the voice and caption services through a second
-  `--models-root` (the agent passes the copy, then the volume, and the service takes the
-  first that has the folder, at every load), llama-server through the agent picking the
-  copy of its file. A service started before its copy was there moves onto it at its next
-  load, without a restart. A job that comes first still runs, from the volume, only
-  slower. From the copy: the first MOSS-Image job took 36 s, llama-server loaded in about
-  9 s and VoxCPM2 in 34 s (a spoken chat reply: 80 s, against 523 s from the volume).
-  Copying only what a job asks for, when it asks, would make that job wait for the copy
-  instead; the whole set costs nothing but disk while the pod runs, so `POD_DISK_GB`
-  is 200.
+  the chat models, the caption models, then Animate's MiniMax-H3 files (`models/video`);
+  about 9 minutes on an L40S. Each model is copied under a temporary name and renamed into
+  place when whole, so whatever finds it in the copy finds it whole, and each engine looks
+  there first: ComfyUI through `extra_model_paths.yaml` (written by `start.sh`, the copy
+  listed first), the voice and caption services through a second `--models-root` (the
+  agent passes the copy, then the volume, and the service takes the first that has the
+  folder, at every load), llama-server through the agent picking the copy of its file. A
+  service started before its copy was there moves onto it at its next load, without a
+  restart. A job that comes first still runs, from the volume, only slower. From the copy:
+  the first MOSS-Image job took 36 s, llama-server loaded in about 9 s and VoxCPM2 in 34 s
+  (a spoken chat reply: 80 s, against 523 s from the volume). Copying only what a job asks
+  for, when it asks, would make that job wait for the copy instead; the whole set costs
+  nothing but disk while the pod runs, so `POD_DISK_GB` is 200.
 - **Versions match the PC's** (pinned in `setup.sh`), so a job does the same on both.
-- sd.cpp stays on the PC.
+- **Animate runs on sd-cli, not ComfyUI** (`worker/video.ts`): Sakura's MiniMax-H3 GGUFs
+  in `<volume>/frozen/models/video` (`pod/download-video.sh`), sd-cli built by
+  `pod/build-sdcpp.sh` onto the volume and copied to the pod's disk by `start.sh` (the
+  volume can't run programs). The agent runs one job at a time (`POST /video/start`,
+  `GET /video` for progress parsed from sd-cli's output, `POST /video/stop`) and writes an
+  MP4 with sound, plus its frames cut out with FFmpeg when asked. Cutting the frames out
+  runs `buildFrameCutoutGraph` on the pod's ComfyUI afterwards. sd-cli loads the models
+  for every run (about two minutes from the volume); 2 s at 832 × 480 sampled in 96 s on
+  an L40S-class card.
+- **Animate and Chat run on the pod only.** Their models are too big for the PC's 16 GB
+  card and live on the volume alone. Without `POD_URL`, the Animate form and the Chat page
+  show `POD_ONLY_NOTES` over their submit buttons, which stay off
+  (`Engine.Status.isPodMode` tells the browser), and `createJob`, `sendMessage`,
+  `requestReply` and `speakMessage` refuse with the same note. A managed pod that is off
+  is no reason to refuse: the job starts it, and the forms offer the models it had when
+  last on.
 
 ### The worker rents the pod
 
@@ -613,10 +613,15 @@ through Runpod's v2 API (`worker/runpod.ts`) and the `ssh` on the PATH:
   not get its GPU back, and nothing on its disk is worth keeping. The next start rents a
   new one anywhere a card is free.
 - **What starts it**: the header's switch (`PodSwitch`, `switchPod` →
-  `{ type: "pod", action }` on `frozen:control`), any job but an sd.cpp one, which waits
-  as `queued` with "Starting the GPU pod" while it comes up (`runsOnPod`), and the
-  launcher: with `POD_URL` in `.env` it starts no local ComfyUI and runs the worker with
-  `POD_START_NOW=1`, which rents one at once (`bun run dev` doesn't).
+  `{ type: "pod", action }` on `frozen:control`), any job that needs it (`needsPod`),
+  which waits as `queued` with "Starting the GPU pod" while it comes up, and the launcher:
+  with `POD_URL` in `.env` it runs the worker with `POD_START_NOW=1`, which rents one at
+  once (`bun run dev` doesn't).
+- **Setting it up keeps it on.** A build or download run by hand from
+  `<volume>/frozen/setup/` (`pod/build-sdcpp.sh`, `pod/download-video.sh`, copied there
+  and run with `bash`) shows in the agent's `/health` as `isSettingUp`, and the worker
+  counts the pod busy meanwhile (`isPodSettingUp`), so it doesn't shut down half way for
+  being idle.
 - **What stops it**: the switch (also while it starts: the start stops at its next step),
   `POD_IDLE_MINUTES` with no job running or queued (`tendPod`, on every status beat, which
   also reopens a dropped tunnel), and the worker exiting: nobody would be left to let it
@@ -635,9 +640,9 @@ through Runpod's v2 API (`worker/runpod.ts`) and the `ssh` on the PATH:
   open, the models spill into shared memory and a job that takes a minute takes ten.
 - **The engines take turns** (`claimGpu` in `worker/service.ts`). Before a voice, caption
   or chat job the worker asks ComfyUI to drop its models (`freeComfyMemory`) and the other
-  services to unload; before a ComfyUI job they all unload; before a stable-diffusion.cpp
-  job everything does. The voice model takes about 4 GB and loads in a few seconds; the
-  caption model takes about 10 GB and half a minute; a chat model 13–14 GB with its
-  context, and a few seconds; ComfyUI's take longer to come back. Jobs of one kind in a
-  row pay nothing. A service with `onGpu: false` (the voice with `TTS_DEVICE=cpu`) takes
-  no part.
+  services to unload; before a ComfyUI job they all unload. Only the engines on the same
+  GPU take turns: this PC's and the pod's are cleared apart (`claimGpu(place, …)`). The
+  voice model takes about 4 GB and loads in a few seconds; the caption model takes about
+  10 GB and half a minute; a chat model 13–14 GB with its context, and a few seconds;
+  ComfyUI's take longer to come back. Jobs of one kind in a row pay nothing. A service
+  with `onGpu: false` (the voice with `TTS_DEVICE=cpu`) takes no part.

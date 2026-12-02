@@ -3,6 +3,8 @@
 import { asc, eq, inArray } from "drizzle-orm"
 import { z } from "zod"
 
+import { NO_POD_NOTE, POD_ONLY_NOTES } from "@/constants"
+import { POD } from "@/constants/env"
 import { db, schema } from "@/drizzle"
 import {
   canEditImages,
@@ -15,8 +17,10 @@ import {
   randomSeed,
   toCaptionParams,
   toImageParams,
+  toVideoParams,
   toVoiceParams
 } from "@/libs/job"
+import { modelsOn } from "@/libs/place"
 import { enqueueJobs, readEngineStatus } from "@/libs/queue"
 
 import { jobIdValidator, jobValidator } from "./validator.zod"
@@ -56,14 +60,15 @@ async function saveAndEnqueue(drafts: Draft[]) {
     ids.map((id, index) => ({
       id,
       kind: drafts[index].kind,
-      details: jobDetails(drafts[index].prompt, drafts[index].params)
+      details: jobDetails(drafts[index].prompt, drafts[index].params),
+      params: drafts[index].params
     }))
   )
   return ids
 }
 
 /**
- * Queues what a studio form asks for: one image or voice job, or one cutout or caption job per
+ * Queues what a studio form asks for: one image, video or voice job, or one cutout or caption job per
  * image.
  *
  * @param input - A form's values; see `jobValidator`
@@ -100,15 +105,19 @@ export async function createJob(input: unknown) {
 
   switch (data.kind) {
     case "image": {
+      if (data.place === "pod" && !POD.url)
+        return { ok: false as const, message: NO_POD_NOTE }
+
       // With the worker offline the lists are unknown, and the job waits in the queue either way
-      if (engine && !listImageModels(engine.models.image).includes(data.model)) {
+      const installed = modelsOn(engine, data.place)
+      if (installed && !listImageModels(installed.image).includes(data.model)) {
         return {
           ok: false as const,
           message: "That image model isn't installed any more."
         }
       }
-      const family = engine?.models.image?.[imageFamily(data.model)]
-      if (family && !textEncodersFor(family, data.model).includes(data.textEncoder)) {
+      const family = installed?.image?.[imageFamily(data.model)]
+      if (family && !textEncodersFor(family).includes(data.textEncoder)) {
         return {
           ok: false as const,
           message: "That text encoder isn't installed, or doesn't go with this model."
@@ -134,6 +143,22 @@ export async function createJob(input: unknown) {
           kind: "image",
           prompt: data.prompt,
           params: toImageParams(data),
+          references: data.references
+        }
+      ]
+      break
+    }
+    case "video": {
+      if (!POD.url) return { ok: false as const, message: POD_ONLY_NOTES.video }
+
+      const result = toVideoParams(data, modelsOn(engine, "pod"))
+      if (!result.ok) return { ok: false as const, message: result.message }
+
+      drafts = [
+        {
+          kind: "video",
+          prompt: data.prompt,
+          params: result.params,
           references: data.references
         }
       ]
@@ -174,7 +199,10 @@ export async function createJob(input: unknown) {
       break
     }
     case "caption": {
-      const result = toCaptionParams(data, engine?.models ?? null)
+      if (data.place === "pod" && !POD.url)
+        return { ok: false as const, message: NO_POD_NOTE }
+
+      const result = toCaptionParams(data, modelsOn(engine, data.place))
       if (!result.ok) return { ok: false as const, message: result.message }
 
       drafts = data.references.map((assetId) => ({

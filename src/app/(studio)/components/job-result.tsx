@@ -10,6 +10,7 @@ import { cls } from "@/libs/utils"
 import { aspectOf, resultFacts } from "../utils"
 import { OptionGroup, type Option } from "./option-group"
 import { ResultActions } from "./result-actions"
+import { SpriteSheetButton } from "./sprite-sheet"
 
 type Variant = "original" | "cutout"
 
@@ -37,7 +38,8 @@ function initialView(
 }
 
 /**
- * The canvas for a finished job: the result itself, a strip to pick between several, and the actions.
+ * The canvas for a finished job: the result itself, a strip to pick between several, the actions, and for a
+ * video with saved frames the sprite sheet builder.
  *
  * A job's images come in up to two variants, the original and its cutout, paired by position. A cutout job
  * pairs its result with the image it was given.
@@ -73,18 +75,32 @@ export function JobResult({
   return (
     <div className='flex min-h-0 flex-1 flex-col'>
       <div className='use-dot-grid relative flex min-h-56 flex-1 items-center justify-center overflow-hidden p-4'>
-        {/* The canvas shows the file itself, at full quality; `next/image` would hand back a resized copy */}
-        <img
-          key={asset.id}
-          src={asset.url}
-          alt={job.prompt || "Result"}
-          width={asset.width}
-          height={asset.height}
-          className={cls(
-            "h-auto max-h-full w-auto max-w-full rounded-sm object-contain shadow-2xl shadow-black/40",
-            hasAlpha && "use-checkerboard"
-          )}
-        />
+        {asset.kind === "video" ? (
+          <video
+            key={asset.id}
+            src={asset.url}
+            poster={job.inputs[0]?.url}
+            controls
+            loop
+            autoPlay
+            muted
+            playsInline
+            className='max-h-full max-w-full rounded-sm object-contain shadow-2xl shadow-black/40'
+          />
+        ) : (
+          // The canvas shows the file itself, at full quality; `next/image` would hand back a resized copy
+          <img
+            key={asset.id}
+            src={asset.url}
+            alt={job.prompt || "Result"}
+            width={asset.width}
+            height={asset.height}
+            className={cls(
+              "h-auto max-h-full w-auto max-w-full rounded-sm object-contain shadow-2xl shadow-black/40",
+              hasAlpha && "use-checkerboard"
+            )}
+          />
+        )}
 
         {hasCutouts && originals.length > 0 ? (
           <div className='bg-surface/90 absolute top-3 right-3 w-44 rounded-sm p-1 backdrop-blur'>
@@ -146,6 +162,8 @@ export function JobResult({
         ) : null}
 
         <ResultActions key={asset.id} job={job} asset={asset} />
+
+        <SpriteSheetButton job={job} />
       </div>
     </div>
   )

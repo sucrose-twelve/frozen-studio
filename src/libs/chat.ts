@@ -77,13 +77,6 @@ export function subtreeIds<T extends MessageLink>(messages: readonly T[], id: st
 }
 
 /**
- * A model's name as the Chat page shows it: its file name without `.gguf`.
- */
-export function chatModelLabel(model: string) {
-  return model.replace(/\.gguf$/i, "")
-}
-
-/**
  * Puts the names into a card's text: `{{char}}` is the character, `{{user}}` the persona. Case and spaces
  * inside the braces don't matter, as in the cards other apps write.
  */

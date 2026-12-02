@@ -28,27 +28,25 @@ import {
   IMAGE_SIZES,
   IMAGE_TIER_LABELS,
   IMAGE_TIERS,
-  IMAGE_TURBO,
   LORA_STRENGTH,
   MAX_REFERENCES
 } from "@/constants"
 import { useEngine, useStore } from "@/hooks"
 import {
   canEditImages,
-  imageEngine,
   imageFamily,
   imageSamplingDefaults,
-  isGgufFile,
-  isTurboImageModel,
   listImageModels,
   loraLabel,
-  modelLabel,
   textEncodersFor
 } from "@/libs/image-model"
+import { modelLabel } from "@/libs/model-name"
+import { modelsOn } from "@/libs/place"
 
 import { useDefaultModel } from "../hooks/use-default-model"
+import { usePlace } from "../hooks/use-place"
 import { useStudioQuery } from "../hooks/use-studio-query"
-import { IMAGE_FORM_DEFAULTS, parseSeed } from "../utils"
+import { IMAGE_FORM_DEFAULTS, parseSeed, podModelsNote } from "../utils"
 import {
   FieldMessage,
   FieldRow,
@@ -58,6 +56,7 @@ import {
 } from "./form-parts"
 import { ModelSelect } from "./model-select"
 import { OptionGroup, type Option } from "./option-group"
+import { PlaceSwitch } from "./place-switch"
 import { PromptField } from "./prompt-field"
 import { ReferencePicker } from "./reference-picker"
 import { SubmitBar } from "./submit-bar"
@@ -90,13 +89,14 @@ const COUNT_OPTIONS: Option<number>[] = IMAGE_COUNTS.map((count) => ({
 
 /**
  * The Image form: text to image, or an edit when reference images are added. Qwen-Image 2.1 does both;
- * MOSS-Image too once its edit LoRA is installed; Iris and the Turbo and Sakura builds only draw new images.
+ * MOSS-Image only draws new images (`canEditImages`).
  */
 export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
   const engine = useEngine()
   const prefill = useStore((state) => state.prefill)
   const { showJob } = useStudioQuery()
   const [references, setReferences] = useState<AssetView[]>([])
+  const [place, setPlace] = usePlace("image", !!engine?.isPodMode)
 
   const form = useForm<ImageValidator>({
     resolver: zodResolver(imageValidator),
@@ -134,7 +134,9 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
     ]
   })
 
-  const installed = engine?.models.image
+  // What the chosen side has: `undefined` while the worker hasn't reported, `null` when it has nothing
+  const placeModels = engine ? modelsOn(engine, place) : undefined
+  const installed = placeModels === undefined ? undefined : (placeModels?.image ?? null)
   const models = useMemo(
     () => (installed === undefined ? undefined : listImageModels(installed)),
     [installed]
@@ -145,44 +147,22 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
   const sampling = IMAGE_FAMILY_SAMPLING[family]
   const familyModels = installed?.[family]
   const textEncoders = useMemo(
-    () => (familyModels ? textEncodersFor(familyModels, model) : undefined),
-    [familyModels, model]
+    () => (familyModels ? textEncodersFor(familyModels) : undefined),
+    [familyModels]
   )
   const loras = familyModels?.loras
-  // A GGUF text encoder moves the job to stable-diffusion.cpp
-  const isSdCpp = imageEngine(textEncoder) === "sdcpp"
   const canEdit = canEditImages(model, installed?.[family])
-  // The text encoder is out of sight unless there is a choice, so the model list says which models run on
-  // stable-diffusion.cpp
   const modelOptions = useMemo(
-    () =>
-      (models ?? []).map((name) => {
-        const firstEncoder = textEncodersFor(installed?.[imageFamily(name)], name)[0]
-        const label = modelLabel(name)
-
-        return {
-          id: name,
-          label:
-            imageEngine(firstEncoder ?? null) === "sdcpp" ? `${label} · sd.cpp` : label
-        }
-      }),
-    [models, installed]
+    () => (models ?? []).map((name) => ({ id: name, label: modelLabel(name) })),
+    [models]
   )
   const textEncoderOptions = useMemo(
-    () =>
-      (textEncoders ?? []).map((name) => ({
-        id: name,
-        label: isGgufFile(name) ? `${modelLabel(name)} · sd.cpp` : modelLabel(name)
-      })),
+    () => (textEncoders ?? []).map((name) => ({ id: name, label: modelLabel(name) })),
     [textEncoders]
   )
   // Most models go with one text encoder, picked for them; the choice shows when more of their kind are
   // installed
   const hasTextEncoderChoice = textEncoderOptions.length > 1
-  // A Turbo model runs its own fixed schedule: the sampling settings show it and can't be changed
-  const isTurbo = isTurboImageModel(model)
-  const shownSteps = isTurbo ? IMAGE_TURBO.steps : steps
-  const shownCfg = isTurbo ? IMAGE_TURBO.cfg : cfg
   const qualityOptions = useMemo<Option<number>[]>(
     () =>
       sampling.qualities.map((quality) => ({
@@ -192,7 +172,7 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
     [sampling]
   )
   const hasLoras = !!loras && loras.length > 0
-  const hasCutoutModel = !!engine?.models.cutout
+  const hasCutoutModel = !!placeModels?.cutout
   const hasReferences = references.length > 0
 
   const aspectOptions = useMemo<Option<AspectChoice>[]>(
@@ -210,13 +190,19 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
 
   const blocker = !engine
     ? "The worker is offline, so the installed models are unknown."
-    : !firstModel
-      ? engine.isComfyOnline
-        ? "No image model is installed."
-        : "ComfyUI is offline. Start it to load its image models."
-      : !engine.isComfyOnline && !isSdCpp
-        ? "ComfyUI is offline, and this model runs on it."
-        : null
+    : place === "pod"
+      ? (podModelsNote(engine, !!firstModel, "image") ??
+        // A pod the worker rents is started by the job; one run by hand has to be up already
+        (!engine.pod && !engine.podEngine?.isComfyOnline
+          ? "The pod's ComfyUI is offline."
+          : null))
+      : !firstModel
+        ? engine.isComfyOnline
+          ? "No image model is installed on this PC."
+          : "ComfyUI is offline. Start it to load its image models."
+        : !engine.isComfyOnline
+          ? "ComfyUI is offline, and this model runs on it."
+          : null
 
   // Puts a family's own steps and guidance on screen: those of a new image, or of an edit
   const applySampling = useCallback(
@@ -336,7 +322,7 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
   const handleSubmit = useMemo(
     () =>
       form.handleSubmit(async (values) => {
-        const result = await createJob(values)
+        const result = await createJob({ ...values, place })
         if (!result.ok) {
           toast.danger(result.message)
           return
@@ -344,7 +330,7 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
 
         void showJob(result.ids[0] ?? null)
       }),
-    [form, showJob]
+    [form, showJob, place]
   )
 
   useDefaultModel(models, model, handleModelChange)
@@ -382,6 +368,8 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
 
     const params = prefill.source?.params
     if (prefill.source && params?.kind === "image") {
+      // Where it ran, so its model is in the list; an old job ran on this PC
+      setPlace(params.place ?? "local")
       form.reset({
         ...IMAGE_FORM_DEFAULTS,
         prompt: prefill.source.prompt,
@@ -418,7 +406,7 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
       "references",
       prefill.references.map((asset) => asset.id)
     )
-  }, [prefill, form, applySampling])
+  }, [prefill, form, applySampling, setPlace])
 
   useEffect(() => {
     if (!isActive) return
@@ -436,6 +424,7 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
 
   return (
     <form onSubmit={handleSubmit} className='flex min-h-full flex-col gap-5'>
+      <PlaceSwitch engine={engine} value={place} onChange={setPlace} />
       <ModelSelect
         label='Image model'
         models={modelOptions}
@@ -450,12 +439,6 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
           value={textEncoder}
           onChange={handleTextEncoderChange}
         />
-      ) : null}
-      {isSdCpp ? (
-        <p className='text-muted -mt-3 text-xs'>
-          This model's text encoder is a GGUF, which only stable-diffusion.cpp reads: the
-          job runs there instead of on ComfyUI, and loads its models anew every time.
-        </p>
       ) : null}
 
       <FormSection title='Prompt'>
@@ -496,19 +479,12 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
 
       <FormSection title='Output' note={sizeNote}>
         <FieldRow
-          label={
-            isTurbo
-              ? `Quality · Turbo, ${IMAGE_TURBO.steps} steps`
-              : isPresetQuality
-                ? "Quality"
-                : `Quality · custom, ${steps} steps`
-          }>
+          label={isPresetQuality ? "Quality" : `Quality · custom, ${steps} steps`}>
           <OptionGroup
             label='Quality'
-            value={shownSteps}
+            value={steps}
             options={qualityOptions}
             onChange={handleStepsChange}
-            isDisabled={isTurbo}
           />
         </FieldRow>
         <FieldRow label='Aspect'>
@@ -544,14 +520,12 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
       <SwitchField
         label='Also save a cutout'
         description={
-          !hasCutoutModel
-            ? "Needs a background removal model in ComfyUI."
-            : isSdCpp
-              ? "Not in a stable-diffusion.cpp job. Use Cut out on the result instead."
-              : "A second copy with the background removed, as a transparent PNG."
+          hasCutoutModel
+            ? "A second copy with the background removed, as a transparent PNG."
+            : "Needs a background removal model in ComfyUI."
         }
-        isSelected={shouldRemoveBackground && hasCutoutModel && !isSdCpp}
-        isDisabled={!hasCutoutModel || isSdCpp}
+        isSelected={shouldRemoveBackground && hasCutoutModel}
+        isDisabled={!hasCutoutModel}
         onChange={handleRemoveBackgroundChange}
       />
 
@@ -565,40 +539,22 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
             rows={2}
             variant='secondary'
             className='max-h-64 min-h-28 resize-y'
-            disabled={isTurbo}
             placeholder='What to avoid. Leave empty unless something keeps showing up.'
             {...form.register("negative")}
           />
-          {isTurbo ? (
-            <p className='text-muted text-xs'>
-              A Turbo model runs without guidance, so it never reads a negative prompt.
-              Pick another model to use one.
-            </p>
-          ) : null}
         </FieldRow>
         <FieldRow label='Sampler'>
           <OptionGroup
             label='Sampler'
-            value={isTurbo ? IMAGE_TURBO.sampler : (sampler ?? "auto")}
+            value={sampler ?? "auto"}
             options={SAMPLER_OPTIONS}
             onChange={handleSamplerChange}
-            isDisabled={isTurbo}
           />
           <p className='text-muted text-xs'>
-            {isTurbo ? (
-              <>
-                A Turbo model was made for one schedule: {IMAGE_TURBO.steps} steps with{" "}
-                {IMAGE_SAMPLER_LABELS[IMAGE_TURBO.sampler]} at CFG {IMAGE_TURBO.cfg}. The
-                sampler, steps and guidance are fixed.
-              </>
-            ) : (
-              <>
-                {sampling.samplers.create === sampling.samplers.edit
-                  ? `Auto uses ${IMAGE_SAMPLER_LABELS[sampling.samplers.create]}, the one ${IMAGE_FAMILY_LABELS[family]} is known to work with.`
-                  : `Auto uses ${IMAGE_SAMPLER_LABELS[sampling.samplers.create]} for a new image and ${IMAGE_SAMPLER_LABELS[sampling.samplers.edit]} for an edit, the two that are known to work.`}{" "}
-                The others are there to experiment with.
-              </>
-            )}
+            {sampling.samplers.create === sampling.samplers.edit
+              ? `Auto uses ${IMAGE_SAMPLER_LABELS[sampling.samplers.create]}, the one ${IMAGE_FAMILY_LABELS[family]} is known to work with.`
+              : `Auto uses ${IMAGE_SAMPLER_LABELS[sampling.samplers.create]} for a new image and ${IMAGE_SAMPLER_LABELS[sampling.samplers.edit]} for an edit, the two that are known to work.`}{" "}
+            The others are there to experiment with.
           </p>
         </FieldRow>
         <div className='grid grid-cols-2 gap-3'>
@@ -608,8 +564,7 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
             minValue={1}
             maxValue={100}
             step={1}
-            isDisabled={isTurbo}
-            value={shownSteps}
+            value={steps}
             onChange={handleStepsInput}>
             <Label className='text-muted text-xs'>Steps</Label>
             <NumberField.Group>
@@ -624,8 +579,7 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
             minValue={1}
             maxValue={15}
             step={0.5}
-            isDisabled={isTurbo}
-            value={shownCfg}
+            value={cfg}
             onChange={handleCfgChange}>
             <Label className='text-muted text-xs'>Guidance (CFG)</Label>
             <NumberField.Group>
@@ -635,12 +589,10 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
             </NumberField.Group>
           </NumberField>
         </div>
-        {isTurbo ? null : (
-          <p className='text-muted text-xs'>
-            Quality picks {sampling.qualities.map((quality) => quality.steps).join(", ")}{" "}
-            steps. Any number from 1 to 100 can be typed here instead.
-          </p>
-        )}
+        <p className='text-muted text-xs'>
+          Quality picks {sampling.qualities.map((quality) => quality.steps).join(", ")}{" "}
+          steps. Any number from 1 to 100 can be typed here instead.
+        </p>
         <div className='grid grid-cols-[1fr_8rem] gap-3'>
           {/* Labelled the way the Strength field beside it is, so the two line up */}
           <Select
@@ -705,7 +657,7 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
       </FormSection>
 
       <SubmitBar
-        summary={`${shownSteps} steps · CFG ${shownCfg} · ${count} ${count === 1 ? "image" : "images"}`}
+        summary={`${steps} steps · CFG ${cfg} · ${count} ${count === 1 ? "image" : "images"}`}
         blocker={blocker}
         label={hasReferences ? "Edit image" : "Generate image"}
         icon={<ImageSparkles size={18} strokeWidth={1.75} />}

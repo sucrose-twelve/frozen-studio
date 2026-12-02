@@ -1,5 +1,5 @@
 """
-Frozen's captioning service: a vision-language model (Ministral 3) behind a small local HTTP API.
+Frozen's captioning service: a vision-language model (Qwen3-VL) behind a small local HTTP API.
 
 The queue worker starts this process when a caption job arrives and is its only client. It listens on
 127.0.0.1 and reads images only from under the folders given as --image-root.
@@ -195,7 +195,7 @@ class Captioner:
         tokenizer_fix = {"fix_mistral_regex": True} if model_type.startswith("mistral") else {}
 
         # The Auto classes pick the architecture from the model's own config, so any vision-language model
-        # transformers knows (Ministral, a Qwen-VL) loads from its folder without changes here
+        # transformers knows (a Qwen-VL, say) loads from its folder without changes here
         self.processor = AutoProcessor.from_pretrained(
             model_dir, local_files_only=True, **tokenizer_fix
         )

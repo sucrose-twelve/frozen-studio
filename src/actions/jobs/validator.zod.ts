@@ -10,6 +10,9 @@ import {
   IMAGE_TIERS,
   LORA_STRENGTH,
   MAX_REFERENCES,
+  VIDEO_RESOLUTIONS,
+  VIDEO_SECONDS,
+  VIDEO_SETTINGS,
   VOICE_MAX_LINE_LENGTH,
   VOICE_MAX_LINES,
   VOICE_REFERENCE_TEXT_MAX
@@ -29,12 +32,18 @@ const seed = z
 
 const prompt = z.string().trim().min(1, { error: "Describe what you want" }).max(4_000)
 
+/**
+ * Where an Image or Caption job runs: this PC, or the GPU pod.
+ */
+const place = z.enum(["local", "pod"] satisfies Engine.Place[])
+
 const literals = <T extends number>(values: readonly T[]) =>
   z.union(values.map((value) => z.literal(value)))
 
 export const imageValidator = z
   .object({
     kind: z.literal("image"),
+    place,
     prompt,
     negative: z.string().trim().max(2_000),
     references: z.array(z.uuid()).max(MAX_REFERENCES.image),
@@ -60,6 +69,25 @@ export const imageValidator = z
   })
 
 export type ImageValidator = z.infer<typeof imageValidator>
+
+export const videoValidator = z.object({
+  kind: z.literal("video"),
+  model: z.string().min(1, { error: "Pick a model" }),
+  prompt,
+  references: z.array(z.uuid()).max(MAX_REFERENCES.video),
+  seconds: literals(VIDEO_SECONDS),
+  resolution: literals(VIDEO_RESOLUTIONS),
+  // Only used without a reference; the image decides the shape otherwise
+  aspect: z.enum(ASPECTS),
+  isStaticCamera: z.boolean(),
+  hasSound: z.boolean(),
+  steps: z.number().int().min(VIDEO_SETTINGS.steps.min).max(VIDEO_SETTINGS.steps.max),
+  seed,
+  shouldSaveFrames: z.boolean(),
+  shouldRemoveBackground: z.boolean()
+})
+
+export type VideoValidator = z.infer<typeof videoValidator>
 
 export const cutoutValidator = z.object({
   kind: z.literal("cutout"),
@@ -121,6 +149,7 @@ export type VoiceValidator = z.infer<typeof voiceValidator>
 export const captionValidator = z
   .object({
     kind: z.literal("caption"),
+    place,
     model: z.string().min(1, { error: "Pick a model" }),
     // What the model is told about the image: optional guidance for prompts, the question for an answer
     prompt: z.string().trim().max(CAPTION_MAX_PROMPT_LENGTH),
@@ -141,6 +170,7 @@ export type CaptionValidator = z.infer<typeof captionValidator>
 
 export const jobValidator = z.discriminatedUnion("kind", [
   imageValidator,
+  videoValidator,
   cutoutValidator,
   voiceValidator,
   captionValidator

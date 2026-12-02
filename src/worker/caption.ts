@@ -7,12 +7,18 @@ import { MEDIA_FOLDER } from "@/constants"
 import { CAPTION, COMFY } from "@/constants/env"
 import { db, schema } from "@/drizzle"
 import type { Job } from "@/drizzle/types"
+import { placeOf } from "@/libs/lane"
 import { publishEvent } from "@/libs/queue"
 
 import { CanceledError } from "./comfy-socket"
-import { sendEngineFile } from "./pod"
+import { isPodMode, sendEngineFile } from "./pod"
 import type { RunControl } from "./process"
-import { claimGpu, createPythonService, findModelFolders } from "./service"
+import {
+  claimGpu,
+  createPythonService,
+  findModelFolders,
+  type PythonService
+} from "./service"
 
 /**
  * What the captioning service streams back while it works on a request (see `caption/server.py`).
@@ -25,33 +31,52 @@ type CaptionEvent =
 
 const SERVER_SCRIPT = "caption/server.py"
 
-const service = createPythonService({
-  name: "caption",
-  label: "Caption · Ministral 3",
-  python: CAPTION.python,
-  script: SERVER_SCRIPT,
-  port: CAPTION.port,
-  args: [
-    "--models-root",
-    path.dirname(path.resolve(CAPTION.modelDir)),
-    // Uploads and earlier results: everything a caption job can be pointed at
-    "--image-root",
-    path.resolve(COMFY.inputDir, MEDIA_FOLDER),
-    "--image-root",
-    path.resolve(COMFY.outputDir, MEDIA_FOLDER)
-  ],
-  pod: { name: "caption" }
-})
+/**
+ * The captioning service on each side: this PC's, and the pod's when one is set up. A caption job runs on
+ * the one its form picked (`CaptionParams.place`).
+ */
+const services: Record<Engine.Place, PythonService | null> = {
+  local: createPythonService({
+    name: "caption",
+    label: "Caption",
+    python: CAPTION.python,
+    script: SERVER_SCRIPT,
+    port: CAPTION.port,
+    args: [
+      "--models-root",
+      path.dirname(path.resolve(CAPTION.modelDir)),
+      // Uploads and earlier results: everything a caption job can be pointed at
+      "--image-root",
+      path.resolve(COMFY.inputDir, MEDIA_FOLDER),
+      "--image-root",
+      path.resolve(COMFY.outputDir, MEDIA_FOLDER)
+    ],
+    place: "local"
+  }),
+  pod: isPodMode
+    ? createPythonService({
+        name: "caption",
+        label: "Caption · Pod",
+        python: CAPTION.python,
+        script: SERVER_SCRIPT,
+        port: CAPTION.port,
+        args: [],
+        place: "pod",
+        pod: { name: "caption" }
+      })
+    : null
+}
 
 /**
- * The captioning models that can run, by folder name, the default one first. Empty when the engine isn't
- * installed (its Python environment, the service script, at least one model), which disables the Caption
- * form.
+ * The captioning models that can run on one side, by folder name, the default one first. Empty when the
+ * engine isn't installed there (its Python environment, the service script, at least one model), which
+ * disables the Caption form for that side.
  *
  * A captioning model is a folder with a `config.json` and weights: whatever transformers can load.
  */
-export function findCaptionModels() {
+export function findCaptionModels(place: Engine.Place) {
   return findModelFolders({
+    place,
     defaultDir: CAPTION.modelDir,
     podList: "caption",
     isInstalledHere: () =>
@@ -90,6 +115,10 @@ export async function runCaptionJob(
     .limit(1)
   if (!input) throw new Error("A caption job needs an image")
 
+  const place = placeOf(job.params)
+  const service = services[place]
+  if (!service) throw new Error("No GPU pod is set up (POD_URL)")
+
   const report = (label: string) =>
     void publishEvent({ type: "progress", id: job.id, label, value: 0, max: 0 }).catch(
       () => undefined
@@ -100,11 +129,11 @@ export async function runCaptionJob(
   if (control.isCanceled) throw new CanceledError()
 
   report("Starting the caption engine")
-  await claimGpu(service)
+  await claimGpu(place, service)
   await service.start()
   if (control.isCanceled) throw new CanceledError()
 
-  const imagePath = await sendEngineFile(input)
+  const imagePath = await sendEngineFile(place, input)
   let caption: Media.Caption | null = null
 
   try {

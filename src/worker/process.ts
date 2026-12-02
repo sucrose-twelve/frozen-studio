@@ -15,7 +15,7 @@ import {
 import type { BuiltGraph, GraphOutput } from "@/libs/comfy/graphs/builder"
 import { buildCutoutGraph } from "@/libs/comfy/graphs/cutout"
 import { buildImageGraph } from "@/libs/comfy/graphs/image"
-import { imageEngine } from "@/libs/image-model"
+import { placeOf } from "@/libs/lane"
 import { assetFilePath, comfyImageName, mimeTypeOf, readPngFileSize } from "@/libs/media"
 import { publishEvent } from "@/libs/queue"
 
@@ -24,9 +24,9 @@ import { runChatJob } from "./chat"
 import { clientId, watchPrompt } from "./comfy-socket"
 import { currentModels } from "./engine"
 import { fetchEngineFile, sendEngineFile } from "./pod"
-import { runSdCppJob } from "./sdcpp"
 import { claimGpu } from "./service"
 import { runSpeechJob } from "./speech"
+import { runVideoJob } from "./video"
 import { runVoiceJob } from "./voice"
 
 /**
@@ -44,26 +44,10 @@ export type RunControl = {
 
 /**
  * Whether a job runs on ComfyUI, and so has to wait for it to be up. Voice, caption and chat jobs have
- * engines of their own, and an image job with a GGUF text encoder runs on stable-diffusion.cpp.
+ * engines of their own, and Animate runs on sd-cli (its cut-out frames, when asked, wait for ComfyUI then).
  */
 export function runsOnComfy(params: Media.JobParams) {
-  if (
-    params.kind === "voice" ||
-    params.kind === "caption" ||
-    params.kind === "chat" ||
-    params.kind === "speech"
-  ) {
-    return false
-  }
-  return params.kind !== "image" || imageEngine(params.textEncoder) === "comfy"
-}
-
-/**
- * Whether a job runs on an engine that lives on the GPU pod in pod mode: everything but stable-diffusion.cpp,
- * which stays on this machine.
- */
-export function runsOnPod(params: Media.JobParams) {
-  return params.kind !== "image" || imageEngine(params.textEncoder) === "comfy"
+  return params.kind === "image" || params.kind === "cutout"
 }
 
 /**
@@ -82,14 +66,21 @@ function filesOf(nodeOutput: Record<string, unknown> | undefined) {
   return list ?? []
 }
 
+export type Size = {
+  width: number
+  height: number
+}
+
 /**
- * Turns the files ComfyUI wrote into asset rows, in the order the save nodes listed them. Every one is a
- * PNG, measured from its header.
+ * Turns the files ComfyUI wrote into asset rows, in the order the save nodes listed them. Pictures are
+ * measured from their PNG header; a video has the frame size its job was built with.
  */
 async function collectAssets(
+  place: Engine.Place,
   jobId: string,
   outputs: GraphOutput[],
-  history: ComfyHistory
+  history: ComfyHistory,
+  frameSize: Size | null
 ) {
   const rows: AssetInsertValues[] = []
 
@@ -104,10 +95,10 @@ async function collectAssets(
       if (!filePath) continue
 
       // ComfyUI on a pod wrote it there; the app serves it from here
-      await fetchEngineFile(relativePath)
+      await fetchEngineFile(place, relativePath)
 
       const stats = await fs.promises.stat(filePath)
-      const size = await readPngFileSize(filePath)
+      const size = output.kind === "video" ? frameSize : await readPngFileSize(filePath)
 
       rows.push({
         jobId,
@@ -128,9 +119,53 @@ async function collectAssets(
 }
 
 /**
+ * Runs a workflow on one ComfyUI to its end, reporting its progress as the job's, and turns the files it
+ * wrote into asset rows (not yet saved). Image and cutout jobs run their whole job this way; an Animate job
+ * cuts its frames out with it.
+ *
+ * @param frameSize - The size of a video the workflow saves, which no file header says; `null` for none
+ * @throws {CanceledError} When the run was canceled
+ * @throws {Error} When ComfyUI refuses or fails the workflow, or writes nothing
+ */
+export async function runComfyGraph(
+  place: Engine.Place,
+  jobId: string,
+  built: BuiltGraph,
+  control: RunControl,
+  frameSize: Size | null = null
+) {
+  const promptId = await queuePrompt(place, built.graph, clientId)
+  control.cancel = () => cancelPrompt(place, promptId)
+  if (control.isCanceled) await cancelPrompt(place, promptId)
+
+  let label = "Starting"
+  const report = (value: number, max: number) =>
+    void publishEvent({ type: "progress", id: jobId, label, value, max }).catch(
+      () => undefined
+    )
+
+  const history = await watchPrompt(
+    place,
+    promptId,
+    (nodeId) => {
+      label = built.labels[nodeId] ?? label
+      report(0, 0)
+    },
+    (nodeId, value, max) => {
+      if (nodeId) label = built.labels[nodeId] ?? label
+      report(value, max)
+    }
+  )
+
+  const assets = await collectAssets(place, jobId, built.outputs, history, frameSize)
+  if (assets.length === 0) throw new Error("ComfyUI finished without writing any files")
+  return assets
+}
+
+/**
  * Runs one job and saves what it produced: voice jobs on the text-to-speech service, caption jobs on the
- * captioning service, chat replies on llama.cpp, spoken chat messages on both, image jobs with a GGUF text encoder on
- * stable-diffusion.cpp, everything else on ComfyUI. Status changes are the caller's.
+ * captioning service, chat replies on llama.cpp, spoken chat messages on both, Animate on sd-cli,
+ * everything else on ComfyUI. Status changes are the caller's.
  *
  * @param job - A job already marked `running`
  * @param control - Receives the way to stop the run; a cancel that arrived earlier is honoured
@@ -142,26 +177,24 @@ export async function processJob(job: Job, control: RunControl) {
   if (job.params.kind === "caption") return runCaptionJob(job, job.params, control)
   if (job.params.kind === "chat") return runChatJob(job, job.params, control)
   if (job.params.kind === "speech") return runSpeechJob(job, job.params, control)
-  if (job.params.kind === "image" && imageEngine(job.params.textEncoder) === "sdcpp") {
-    return runSdCppJob(job, job.params, control)
-  }
+  if (job.params.kind === "video") return runVideoJob(job, job.params, control)
 
-  // ComfyUI's models need the whole card, so the services' models give their VRAM back first
-  await claimGpu("comfy")
+  const place = placeOf(job.params)
+  // ComfyUI's models need the whole card, so the services' models on it give their VRAM back first
+  await claimGpu(place, "comfy")
 
   const inputs = await db
-    .select(pick(assetColumns, ["id", "root", "path"]))
+    .select(pick(assetColumns, ["id", "root", "path", "width", "height"]))
     .from(schema.jobInputs)
     .innerJoin(schema.assets, eq(schema.assets.id, schema.jobInputs.assetId))
     .where(eq(schema.jobInputs.jobId, job.id))
     .orderBy(asc(schema.jobInputs.position))
   // ComfyUI on a pod reads them from its own folders, at the same relative paths
-  await Promise.all(inputs.map(sendEngineFile))
+  await Promise.all(inputs.map((input) => sendEngineFile(place, input)))
   const references = inputs.map((input) => ({ imageName: comfyImageName(input) }))
-  const models = await currentModels()
+  const models = await currentModels(place)
 
   let built: BuiltGraph
-
   switch (job.params.kind) {
     case "image":
       built = buildImageGraph({
@@ -181,30 +214,6 @@ export async function processJob(job: Job, control: RunControl) {
     }
   }
 
-  const promptId = await queuePrompt(built.graph, clientId)
-  control.cancel = () => cancelPrompt(promptId)
-  if (control.isCanceled) await cancelPrompt(promptId)
-
-  let label = "Starting"
-  const report = (value: number, max: number) =>
-    void publishEvent({ type: "progress", id: job.id, label, value, max }).catch(
-      () => undefined
-    )
-
-  const history = await watchPrompt(
-    promptId,
-    (nodeId) => {
-      label = built.labels[nodeId] ?? label
-      report(0, 0)
-    },
-    (nodeId, value, max) => {
-      if (nodeId) label = built.labels[nodeId] ?? label
-      report(value, max)
-    }
-  )
-
-  const assets = await collectAssets(job.id, built.outputs, history)
-  if (assets.length === 0) throw new Error("ComfyUI finished without writing any files")
-
+  const assets = await runComfyGraph(place, job.id, built, control)
   await db.insert(schema.assets).values(assets)
 }

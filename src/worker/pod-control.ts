@@ -5,11 +5,11 @@ import os from "node:os"
 import path from "node:path"
 
 import { REDIS_KEYS } from "@/constants"
-import { CAPTION, CHAT, COMFY, POD, TTS } from "@/constants/env"
+import { CAPTION, CHAT, COMFY, POD } from "@/constants/env"
 import { logger } from "@/libs/logger"
 import { redis } from "@/libs/redis"
 
-import { checkPod, isPodMode } from "./pod"
+import { checkPod, isPodMode, podTunnelPort } from "./pod"
 import { createPod, readPod, RunpodError, terminatePod, type RunpodPod } from "./runpod"
 
 /**
@@ -334,28 +334,29 @@ async function runStartScript(rented: Rented) {
 }
 
 /**
- * The ports the tunnel carries: the same on both ends, so the worker reaches each engine as if it ran here.
+ * The ports the tunnel carries, as `{ local, remote }`. The pod's engines listen on the ports they would
+ * have here and come out moved by `POD_PORT_OFFSET` (`podTunnelPort`), so this PC's own ComfyUI and
+ * services keep theirs. The agent is reached at `POD_URL` as it is. Voice runs on this PC only, so its port
+ * isn't carried.
  */
 function tunnelPorts() {
-  const ports = [
-    Number(new URL(COMFY.url).port || 80),
-    TTS.port,
-    CAPTION.port,
-    CHAT.port,
-    Number(new URL(POD.url ?? "http://127.0.0.1:8195").port || 80)
+  const engines = [Number(new URL(COMFY.url).port || 80), CAPTION.port, CHAT.port]
+  const agent = Number(new URL(POD.url ?? "http://127.0.0.1:8195").port || 80)
+
+  return [
+    ...engines.map((remote) => ({ local: podTunnelPort(remote), remote })),
+    { local: agent, remote: agent }
   ]
-  return [...new Set(ports)]
 }
 
 /**
- * Makes sure nothing on this PC holds a port the tunnel needs, before a pod is paid for. A ComfyUI started
- * here (by the launcher, or Comfy Desktop) on 8188 is the usual one: the tunnel can't listen there, and
- * the worker would talk to it instead of the pod's.
+ * Makes sure nothing on this PC holds a port the tunnel needs, before a pod is paid for: the worker would
+ * talk to whatever holds it instead of the pod's engine.
  *
  * @throws {Error} Naming the port that is taken
  */
 async function checkTunnelPorts() {
-  for (const port of tunnelPorts()) {
+  for (const { local: port } of tunnelPorts()) {
     const isFree = await new Promise<boolean>((resolve) => {
       const probe = net.createServer()
       probe.once("error", () => resolve(false))
@@ -363,7 +364,7 @@ async function checkTunnelPorts() {
     })
     if (!isFree) {
       throw new Error(
-        `Port ${port} is taken on this PC, so the tunnel can't use it. A ComfyUI or an engine running here? Stop it and start the pod again.`
+        `Port ${port} is taken on this PC, so the tunnel can't use it. Another program, or a tunnel left from an earlier worker? Stop it and start the pod again.`
       )
     }
   }
@@ -373,9 +374,9 @@ function openTunnel(rented: Rented) {
   closeTunnel()
   control.tunnelLog = []
 
-  const forwards = tunnelPorts().flatMap((port) => [
+  const forwards = tunnelPorts().flatMap(({ local, remote }) => [
     "-L",
-    `127.0.0.1:${port}:127.0.0.1:${port}`
+    `127.0.0.1:${local}:127.0.0.1:${remote}`
   ])
   const tunnel = spawn(
     "ssh",

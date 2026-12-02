@@ -2,6 +2,7 @@
 
 import { Button, toast } from "@heroui/react"
 import {
+  FilmSparkles,
   ImagePlus,
   RefreshCw,
   ScanText,
@@ -26,8 +27,8 @@ const ICON = { size: 15, strokeWidth: 1.75 } as const
 
 /**
  * What can be done with a finished job: roll it again, reuse its settings, delete it. With a result on the
- * canvas there is more: send the image on to another form, download it, keep it, and delete only that image
- * (the job's other results stay).
+ * canvas there is more: send the image on to another form (as a reference, to animate, to describe),
+ * download it, keep it, and delete only that image (the job's other results stay).
  *
  * A job these start (a reroll, a cutout) shows on the studio's canvas, so from another page (the gallery's
  * viewer) they go to the studio.
@@ -72,6 +73,10 @@ export function ResultActions({
   )
   const handleUseAsReference = useCallback(() => {
     if (asset) requestPrefill({ kind: "image", references: [asset], source: null })
+  }, [asset, requestPrefill])
+
+  const handleAnimate = useCallback(() => {
+    if (asset) requestPrefill({ kind: "video", references: [asset], source: null })
   }, [asset, requestPrefill])
 
   const handleDescribe = useCallback(() => {
@@ -120,6 +125,10 @@ export function ResultActions({
               Cut out
             </Button>
           )}
+          <Button variant='secondary' size='sm' onPress={handleAnimate}>
+            <FilmSparkles {...ICON} />
+            Animate
+          </Button>
           <Button variant='secondary' size='sm' onPress={handleDescribe}>
             <ScanText {...ICON} />
             Describe

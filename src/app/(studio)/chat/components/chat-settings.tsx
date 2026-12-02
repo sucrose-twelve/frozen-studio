@@ -10,7 +10,7 @@ import {
   CHAT_SAMPLING_LIMITS
 } from "@/constants"
 import { useEngine } from "@/hooks"
-import { chatModelLabel } from "@/libs/chat"
+import { modelLabel } from "@/libs/model-name"
 
 import { FieldRow, FormDivider, FormSection } from "../../components/form-parts"
 import { ModelSelect } from "../../components/model-select"
@@ -144,9 +144,9 @@ export function ChatSettings({
 
   const models = useMemo(
     () =>
-      (engine?.models.chat?.models ?? []).map((model) => ({
+      (engine?.podEngine?.models.chat?.models ?? []).map((model) => ({
         id: model,
-        label: chatModelLabel(model)
+        label: modelLabel(model)
       })),
     [engine]
   )

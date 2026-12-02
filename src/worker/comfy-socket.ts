@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto"
 
 import { comfySocketUrl, readHistory, type ComfyHistory } from "@/libs/comfy/client"
 
+import { isPodMode } from "./pod"
+
 /**
  * The run was stopped on request (`execution_interrupted`), not by a failure.
  */
@@ -45,12 +47,14 @@ const HISTORY_RETRY_MS = 300
  */
 export const clientId = randomUUID()
 
-let socket: WebSocket | null = null
-let watcher: Watcher | null = null
+/**
+ * The runs being watched, by prompt id: one per lane can run at once, on this PC's ComfyUI and the pod's.
+ */
+const watchers = new Map<string, Watcher>()
 
 function handleMessage(event: MessageEvent) {
   // Binary frames are latent previews, which the worker doesn't use
-  if (typeof event.data !== "string" || !watcher) return
+  if (typeof event.data !== "string" || watchers.size === 0) return
 
   let message: ComfyMessage
   try {
@@ -60,7 +64,8 @@ function handleMessage(event: MessageEvent) {
   }
 
   const data = message.data
-  if (!data || data.prompt_id !== watcher.promptId) return
+  const watcher = data?.prompt_id ? watchers.get(data.prompt_id) : undefined
+  if (!data || !watcher) return
 
   switch (message.type) {
     case "executing":
@@ -89,18 +94,24 @@ function describeFailure(data: { exception_type?: string; exception_message?: st
 }
 
 /**
- * Opens the websocket and keeps it open: a closed socket (ComfyUI restarted) reconnects after a pause.
- * Progress is a nicety on top of the history polling in `watchPrompt`, so nothing waits on this.
+ * Opens a websocket to each ComfyUI (this PC's, and the pod's when one is set up) and keeps it open: a
+ * closed socket (ComfyUI restarted, the pod off) reconnects after a pause. Progress is a nicety on top of
+ * the history polling in `watchPrompt`, so nothing waits on this. Runs are told apart by their prompt id, so
+ * one handler serves both.
  */
-export function connectComfySocket() {
-  const open = () => {
-    socket = new WebSocket(comfySocketUrl(clientId))
-    socket.addEventListener("message", handleMessage)
-    socket.addEventListener("close", () => setTimeout(open, 3_000))
-    socket.addEventListener("error", () => socket?.close())
-  }
+export function connectComfySockets() {
+  const places: Engine.Place[] = isPodMode ? ["local", "pod"] : ["local"]
 
-  open()
+  for (const place of places) {
+    const open = () => {
+      const socket = new WebSocket(comfySocketUrl(place, clientId))
+      socket.addEventListener("message", handleMessage)
+      socket.addEventListener("close", () => setTimeout(open, 3_000))
+      socket.addEventListener("error", () => socket.close())
+    }
+
+    open()
+  }
 }
 
 /**
@@ -129,9 +140,9 @@ function outcomeOf(history: ComfyHistory) {
  * ComfyUI announces the end over the websocket a moment before it files the record, so a read made right
  * away can come up empty. It is there within a few hundred milliseconds; this allows a few seconds.
  */
-async function readFinishedHistory(promptId: string) {
+async function readFinishedHistory(place: Engine.Place, promptId: string) {
   for (let attempt = 0; attempt < HISTORY_ATTEMPTS; attempt++) {
-    const history = await readHistory(promptId).catch(() => null)
+    const history = await readHistory(place, promptId).catch(() => null)
     if (history) return history
 
     await new Promise((resolve) => setTimeout(resolve, HISTORY_RETRY_MS))
@@ -146,6 +157,7 @@ async function readFinishedHistory(promptId: string) {
  * The websocket gives the live events; the run's history is polled as well, so a missed message or a dropped
  * socket can't leave the job hanging.
  *
+ * @param place - The ComfyUI the run was queued on
  * @param promptId - The id `queuePrompt` returned
  * @param onNode - A node started running
  * @param onProgress - A sampler step (or another counted step) finished
@@ -154,6 +166,7 @@ async function readFinishedHistory(promptId: string) {
  * @throws {Error} When the run failed, or ComfyUI stopped answering
  */
 export function watchPrompt(
+  place: Engine.Place,
   promptId: string,
   onNode: Watcher["onNode"],
   onProgress: Watcher["onProgress"]
@@ -166,18 +179,18 @@ export function watchPrompt(
       if (isSettled) return
       isSettled = true
       clearInterval(poll)
-      watcher = null
+      watchers.delete(promptId)
 
       if (error) return reject(error)
 
-      const history = await readFinishedHistory(promptId)
+      const history = await readFinishedHistory(place, promptId)
       if (history) resolve(history)
       else reject(new Error("ComfyUI finished the run but has no record of it"))
     }
 
     const poll = setInterval(async () => {
       try {
-        const history = await readHistory(promptId)
+        const history = await readHistory(place, promptId)
         failedPolls = 0
 
         const outcome = history ? outcomeOf(history) : null
@@ -190,6 +203,11 @@ export function watchPrompt(
       }
     }, POLL_MS)
 
-    watcher = { promptId, onNode, onProgress, settle: (error) => void finish(error) }
+    watchers.set(promptId, {
+      promptId,
+      onNode,
+      onProgress,
+      settle: (error) => void finish(error)
+    })
   })
 }

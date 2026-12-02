@@ -1,5 +1,6 @@
 declare namespace Media {
-  export type JobKind = "image" | "cutout" | "voice" | "caption" | "chat" | "speech"
+  export type JobKind =
+    "image" | "video" | "cutout" | "voice" | "caption" | "chat" | "speech"
 
   /**
    * The kinds whose forms share the studio page. A caption job has a page of its own; a chat job (one reply)
@@ -9,7 +10,7 @@ declare namespace Media {
 
   export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "canceled"
 
-  export type AssetKind = "image" | "audio"
+  export type AssetKind = "image" | "video" | "audio"
 
   /**
    * What the gallery shows at a time: one kind of result, or the cutouts, which are images but are kept
@@ -21,10 +22,11 @@ declare namespace Media {
    * What an asset is to its job:
    *
    * - `upload`: a reference image the user added (no job made it)
-   * - `output`: the result itself: an image, or one spoken line
+   * - `output`: the result itself: an image, a video, or one spoken line
    * - `cutout`: an image with its background removed (transparent PNG)
+   * - `frame`: one frame of a video, kept for sprite sheets
    */
-  export type AssetRole = "upload" | "output" | "cutout"
+  export type AssetRole = "upload" | "output" | "cutout" | "frame"
 
   /**
    * Which ComfyUI directory `assets.path` is relative to.
@@ -39,12 +41,7 @@ declare namespace Media {
    * The model families the Image form can run. Each has its own text encoder, VAE and workflow; which one
    * a model file belongs to is read from its name (`imageFamily`).
    */
-  export type ImageFamily = "qwen" | "moss" | "iris"
-
-  /**
-   * What runs an image job: ComfyUI, or stable-diffusion.cpp for the files only it can read.
-   */
-  export type ImageEngine = "comfy" | "sdcpp"
+  export type ImageFamily = "qwen" | "moss"
 
   /**
    * Samplers offered for image jobs, by the names ComfyUI gives them.
@@ -54,6 +51,10 @@ declare namespace Media {
   export type ImageParams = {
     kind: "image"
     model: string
+    /**
+     * Where it runs. Jobs from before there was a choice have none, and run on this PC.
+     */
+    place?: Engine.Place
     /**
      * The text encoder that reads the prompt (one of `Engine.Models.image.textEncoders`). Jobs from before
      * there was a choice have none, and run on the first one installed.
@@ -81,6 +82,34 @@ declare namespace Media {
      */
     lora?: { name: string; strength: number } | null
     seed: number
+    shouldRemoveBackground: boolean
+  }
+
+  export type VideoResolution = 480 | 720
+
+  /**
+   * A video job animates its one reference image, or makes a video from the prompt alone, on MiniMax-H3
+   * (sd-cli on the pod). The video has sound.
+   *
+   * - `seconds` is the length asked for, in one pass (`videoFrames`)
+   * - `aspect` is used when there is no reference; otherwise the image decides the shape
+   * - `isStaticCamera` adds a request for a camera that does not move to the prompt
+   * - `hasSound` decodes the soundtrack the model makes with the picture; without it the video is silent.
+   *   Jobs from before there was a choice have none, and had sound
+   * - `shouldSaveFrames` also keeps every frame as a PNG (role `frame`) for sprite sheets, cut out when
+   *   `shouldRemoveBackground` is set. The video itself always keeps its background
+   */
+  export type VideoParams = {
+    kind: "video"
+    model: string
+    seconds: number
+    resolution: VideoResolution
+    aspect: Aspect
+    isStaticCamera: boolean
+    hasSound?: boolean
+    steps: number
+    seed: number
+    shouldSaveFrames: boolean
     shouldRemoveBackground: boolean
   }
 
@@ -142,6 +171,10 @@ declare namespace Media {
   export type CaptionParams = {
     kind: "caption"
     model: string
+    /**
+     * Where it runs. Jobs from before there was a choice have none, and run on this PC.
+     */
+    place?: Engine.Place
     mode: CaptionMode
     /**
      * Only used in `prompts` mode.
@@ -229,7 +262,13 @@ declare namespace Media {
   }
 
   export type JobParams =
-    ImageParams | CutoutParams | VoiceParams | CaptionParams | ChatParams | SpeechParams
+    | ImageParams
+    | VideoParams
+    | CutoutParams
+    | VoiceParams
+    | CaptionParams
+    | ChatParams
+    | SpeechParams
 
   /**
    * What a caption job wrote. It is text, not a file, so it is kept on the job (`jobs.result`) instead of
@@ -249,6 +288,12 @@ declare namespace Media {
 
 declare namespace Engine {
   /**
+   * Where an engine runs: on this PC, or on the GPU pod (`POD_URL`). Voice and Cutout run here only, Animate
+   * and Chat on the pod only, and Image and Caption on either, as their form says.
+   */
+  export type Place = "local" | "pod"
+
+  /**
    * What the worker found installed, per job kind: model files in ComfyUI, and the text-to-speech and
    * captioning engines beside this project. `null` means that kind can't run yet.
    */
@@ -257,6 +302,7 @@ declare namespace Engine {
      * The families that have everything they need, each with at least one model. `null` when none has.
      */
     image: Partial<Record<Media.ImageFamily, ImageModels>> | null
+    video: VideoModels | null
     cutout: { model: string } | null
     voice: { models: string[] } | null
     caption: { models: string[] } | null
@@ -270,7 +316,6 @@ declare namespace Engine {
    * What one image model family has installed.
    *
    * - `textEncoders` has at least one name, and the first is the one a job gets when it names none
-   * - `vae` is `null` for a family that needs none (Iris draws pixels directly)
    * - `loras` are the LoRAs made for this family that the user can pick; it is empty when there are none
    * - `editLora` is the LoRA a family needs before it can take reference images (MOSS-Image). `null`
    *   when it isn't installed, and for a family that edits without one or not at all
@@ -278,9 +323,23 @@ declare namespace Engine {
   export type ImageModels = {
     models: string[]
     textEncoders: string[]
-    vae: string | null
+    vae: string
     loras: string[]
     editLora: string | null
+  }
+
+  /**
+   * What MiniMax-H3 has on the pod (`models/video`, for sd-cli): at least one denoiser (each is one choice
+   * in the Animate form), its Qwen3-VL text encoder, its video VAE and, for sound, its audio VAE.
+   */
+  export type VideoModels = {
+    models: string[]
+    textEncoder: string
+    vae: string
+    /**
+     * The sound's VAE. Without one the video is silent.
+     */
+    audioVae: string | null
   }
 
   /**
@@ -330,6 +389,18 @@ declare namespace Engine {
   }
 
   /**
+   * The engines on the GPU pod as the worker last saw them.
+   *
+   * - `models` are what the pod has, kept while it is off (a job queued then starts it)
+   * - `memory` is the pod's RAM and VRAM, `null` while it doesn't answer
+   */
+  export type PodEngine = {
+    isComfyOnline: boolean
+    models: Models
+    memory: Memory | null
+  }
+
+  /**
    * What the worker writes to Redis every few seconds. A missing key means the worker isn't running.
    *
    * `services` are the programs the worker reached on its last check: ComfyUI, Postgres, Redis and the
@@ -340,12 +411,26 @@ declare namespace Engine {
     models: Models
     vramUsers: VramUser[]
     services: Service[]
+    /**
+     * This PC's RAM and VRAM.
+     */
     memory: Memory
+    /**
+     * Whether a GPU pod is set up (`POD_URL`). Animate and Chat run there only.
+     */
+    isPodMode: boolean
+    /**
+     * The engines on the GPU pod, or `null` without one set up.
+     */
+    podEngine: PodEngine | null
     /**
      * The GPU pod the worker manages, or `null` when it doesn't manage one.
      */
     pod: Pod | null
-    runningJobId: string | null
+    /**
+     * The jobs running now: one per lane at most (this PC's, the pod's).
+     */
+    runningJobIds: string[]
     queued: number
     updatedAt: number
   }
@@ -358,6 +443,10 @@ declare namespace Engine {
     id: string
     kind: Media.JobKind
     details: string[]
+    /**
+     * Where it runs, for its toast: `null` without a pod set up, where everything runs on this PC.
+     */
+    place: Place | null
   }
 
   export type Progress = {

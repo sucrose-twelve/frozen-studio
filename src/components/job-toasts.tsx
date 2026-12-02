@@ -10,7 +10,8 @@ import {
   ACTIVE_JOB_STATUSES,
   CHAT_JOB_KINDS,
   JOB_KIND_LABELS,
-  JOB_STATUS_LABELS
+  JOB_STATUS_LABELS,
+  PLACE_LABELS
 } from "@/constants"
 import { useStore } from "@/hooks"
 import type { JobLive } from "@/stores/studio/state"
@@ -132,7 +133,14 @@ export function JobToasts() {
       shown.current.set(id, job)
 
       const key = toastKeys.current.get(id)
-      const title = `${JOB_KIND_LABELS[brief.kind]} · ${JOB_STATUS_LABELS[status]}`
+      // With a pod set up, which GPU it runs on: two lanes can run side by side
+      const title = [
+        JOB_KIND_LABELS[brief.kind],
+        brief.place ? PLACE_LABELS[brief.place] : null,
+        JOB_STATUS_LABELS[status]
+      ]
+        .filter(Boolean)
+        .join(" · ")
 
       if (ACTIVE_JOB_STATUSES.includes(status)) {
         const options = activeToast(brief, { ...job, status })

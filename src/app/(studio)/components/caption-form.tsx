@@ -18,13 +18,17 @@ import {
   MAX_REFERENCES
 } from "@/constants"
 import { useEngine, useStore } from "@/hooks"
+import { modelLabel } from "@/libs/model-name"
+import { modelsOn } from "@/libs/place"
 
 import { useDefaultModel } from "../hooks/use-default-model"
+import { usePlace } from "../hooks/use-place"
 import { useStudioQuery } from "../hooks/use-studio-query"
-import { CAPTION_FORM_DEFAULTS } from "../utils"
+import { CAPTION_FORM_DEFAULTS, podModelsNote } from "../utils"
 import { FieldMessage, FieldRow, FormSection } from "./form-parts"
 import { ModelSelect } from "./model-select"
 import { OptionGroup } from "./option-group"
+import { PlaceSwitch } from "./place-switch"
 import { ReferencePicker } from "./reference-picker"
 import { SubmitBar } from "./submit-bar"
 
@@ -61,6 +65,7 @@ export function CaptionForm({ isActive }: Readonly<{ isActive: boolean }>) {
   const prefill = useStore((state) => state.prefill)
   const { showJob } = useStudioQuery()
   const [references, setReferences] = useState<AssetView[]>([])
+  const [place, setPlace] = usePlace("caption", !!engine?.isPodMode)
 
   const form = useForm<CaptionValidator>({
     resolver: zodResolver(captionValidator),
@@ -72,9 +77,10 @@ export function CaptionForm({ isActive }: Readonly<{ isActive: boolean }>) {
     name: ["model", "mode", "style"]
   })
 
-  const models = engine?.models.caption?.models
+  const installed = modelsOn(engine, place)?.caption
+  const models = installed?.models
   const modelOptions = useMemo(
-    () => (models ?? []).map((name) => ({ id: name, label: name })),
+    () => (models ?? []).map((name) => ({ id: name, label: modelLabel(name) })),
     [models]
   )
 
@@ -82,11 +88,14 @@ export function CaptionForm({ isActive }: Readonly<{ isActive: boolean }>) {
   const isAnswer = mode === "answer"
   const blocker = !engine
     ? "The worker is offline, so the caption engine can't be checked."
-    : !engine.models.caption
-      ? "The caption engine isn't installed. The README says how to set it up."
-      : count === 0
-        ? "Add at least one image."
-        : null
+    : place === "pod"
+      ? (podModelsNote(engine, !!installed, "caption") ??
+        (count === 0 ? "Add at least one image." : null))
+      : !installed
+        ? "The caption engine isn't installed on this PC. The README says how to set it up."
+        : count === 0
+          ? "Add at least one image."
+          : null
 
   const handleModelChange = useCallback(
     (value: string) => form.setValue("model", value),
@@ -118,7 +127,7 @@ export function CaptionForm({ isActive }: Readonly<{ isActive: boolean }>) {
   const handleSubmit = useMemo(
     () =>
       form.handleSubmit(async (values) => {
-        const result = await createJob(values)
+        const result = await createJob({ ...values, place })
         if (!result.ok) {
           toast.danger(result.message)
           return
@@ -128,7 +137,7 @@ export function CaptionForm({ isActive }: Readonly<{ isActive: boolean }>) {
         handleReferencesChange([])
         void showJob(result.ids[0] ?? null)
       }),
-    [form, showJob, handleReferencesChange]
+    [form, showJob, handleReferencesChange, place]
   )
 
   useDefaultModel(models, model, handleModelChange)
@@ -139,13 +148,15 @@ export function CaptionForm({ isActive }: Readonly<{ isActive: boolean }>) {
 
     const params = prefill.source?.params
     if (prefill.source && params?.kind === "caption") {
+      // Where it ran, so its model is in the list; an old job ran on this PC
+      setPlace(params.place ?? "local")
       form.setValue("model", params.model)
       form.setValue("prompt", prefill.source.prompt)
       form.setValue("mode", params.mode)
       form.setValue("style", params.style)
     }
     handleReferencesChange(prefill.references)
-  }, [prefill, form, handleReferencesChange])
+  }, [prefill, form, handleReferencesChange, setPlace])
 
   useEffect(() => {
     if (!isActive) return
@@ -160,6 +171,7 @@ export function CaptionForm({ isActive }: Readonly<{ isActive: boolean }>) {
 
   return (
     <form onSubmit={handleSubmit} className='flex min-h-full flex-col gap-5'>
+      <PlaceSwitch engine={engine} value={place} onChange={setPlace} />
       <ModelSelect
         label='Caption model'
         models={modelOptions}

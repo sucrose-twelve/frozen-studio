@@ -1,10 +1,10 @@
 import { readComboOptions } from "./client"
 
 /**
- * The part of `Engine.Models` that lives in ComfyUI. The voice, caption and chat engines are found by the worker
- * itself.
+ * The part of `Engine.Models` that lives in ComfyUI. The voice, caption, chat and video engines are found by
+ * the worker itself.
  */
-export type ComfyModels = Omit<Engine.Models, "voice" | "caption" | "chat">
+export type ComfyModels = Omit<Engine.Models, "voice" | "caption" | "chat" | "video">
 
 function pick(names: string[], ...patterns: RegExp[]) {
   for (const pattern of patterns) {
@@ -16,9 +16,9 @@ function pick(names: string[], ...patterns: RegExp[]) {
 }
 
 /**
- * A Qwen-Image 2.1 diffusion model, under its own name or as one of the Sakura quantizations of it.
+ * A Qwen-Image 2.1 diffusion model.
  */
-const IMAGE_MODEL = /(?:qwen|sakura).?image.?2\.1/i
+const IMAGE_MODEL = /qwen.?image.?2\.1/i
 
 /**
  * Whether a text encoder file is the one Qwen-Image 2.1 reads prompts with: Qwen3-VL in its 8B size. The
@@ -59,7 +59,7 @@ function preferring(names: string[], pattern: RegExp) {
  *
  * Files are matched by name, since ComfyUI only lists names:
  *
- * - Image: Qwen-Image 2.1 diffusion models (safetensors or GGUF), with the Qwen3-VL 8B text encoders and
+ * - Image: Qwen-Image 2.1 diffusion models, with the Qwen3-VL 8B text encoders and
  *   the 2.1 VAE. The int8 text encoder comes first when it is there: it is the one that fits the card.
  *   Text encoders are safetensors only. ComfyUI knows this encoder by its vision half, which a GGUF of it
  *   leaves out, so one loaded from a GGUF is taken for another model's encoder and the job fails
@@ -67,19 +67,19 @@ function preferring(names: string[], pattern: RegExp) {
  *   VAE. LoRAs with "moss" in their name are offered with them, except its edit LoRA, which is what
  *   lets the family take reference images
  * - Cutout: any model in `models/background_removal`
+ *
+ * @param place - Which ComfyUI to ask: this PC's or the pod's
  */
-export async function discoverModels(): Promise<ComfyModels> {
-  const [diffusion, gguf, textEncoders, vaes, loras, backgroundRemoval] =
-    await Promise.all([
-      readComboOptions("UNETLoader", "unet_name"),
-      readComboOptions("UnetLoaderGGUF", "unet_name"),
-      readComboOptions("CLIPLoader", "clip_name"),
-      readComboOptions("VAELoader", "vae_name"),
-      readComboOptions("LoraLoaderModelOnly", "lora_name"),
-      readComboOptions("LoadBackgroundRemovalModel", "bg_removal_name")
-    ])
+export async function discoverModels(place: Engine.Place): Promise<ComfyModels> {
+  const [diffusion, textEncoders, vaes, loras, backgroundRemoval] = await Promise.all([
+    readComboOptions(place, "UNETLoader", "unet_name"),
+    readComboOptions(place, "CLIPLoader", "clip_name"),
+    readComboOptions(place, "VAELoader", "vae_name"),
+    readComboOptions(place, "LoraLoaderModelOnly", "lora_name"),
+    readComboOptions(place, "LoadBackgroundRemovalModel", "bg_removal_name")
+  ])
 
-  const imageModels = [...diffusion, ...gguf].filter((name) => IMAGE_MODEL.test(name))
+  const imageModels = diffusion.filter((name) => IMAGE_MODEL.test(name))
   // The int8 builds come first: they are the ones that fit a 16 GB card beside the model
   const imageTextEncoders = preferring(textEncoders.filter(isImageTextEncoder), /int8/i)
   const imageVae = pick(vaes, IMAGE_VAE)

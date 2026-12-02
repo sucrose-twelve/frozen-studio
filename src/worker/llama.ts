@@ -8,6 +8,7 @@ import { logger } from "@/libs/logger"
 import {
   isPodMode,
   podModels,
+  podTunnelPort,
   readPodServiceLog,
   startPodService,
   stopPodService
@@ -59,7 +60,13 @@ type Health = "ok" | "loading" | null
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-const baseUrl = `http://127.0.0.1:${CHAT.port}`
+/**
+ * Chat runs on the pod when one is set up, through the tunnel; the code for this PC stays for a setup
+ * without one, where the Chat page says it can't send.
+ */
+const place: Engine.Place = isPodMode ? "pod" : "local"
+const port = place === "pod" ? podTunnelPort(CHAT.port) : CHAT.port
+const baseUrl = `http://127.0.0.1:${port}`
 
 let child: ChildProcess | null = null
 // The last lines the server printed, to explain a start that failed
@@ -267,7 +274,11 @@ async function describe(): Promise<Engine.Service> {
   const health = await readHealth()
   const state = health === "ok" ? "loaded" : health === "loading" ? "online" : "standby"
 
-  return { name: "Chat · llama.cpp", state, address: `127.0.0.1:${CHAT.port}` }
+  return {
+    name: place === "pod" ? "Chat · Pod" : "Chat",
+    state,
+    address: `127.0.0.1:${port}`
+  }
 }
 
 /**
@@ -344,6 +355,7 @@ async function* complete(
  * pid file.
  */
 export const llama = {
+  place,
   onGpu: true,
   start,
   stop,

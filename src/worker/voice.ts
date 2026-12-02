@@ -30,6 +30,12 @@ type VoiceEvent =
 const SERVER_SCRIPT = "tts/server.py"
 
 /**
+ * Voice runs on this PC only, a pod or not: its models are small, and its recordings stay off the slow
+ * upload to the pod.
+ */
+const VOICE_PLACE: Engine.Place = "local"
+
+/**
  * The service sees the models folder, writes only where the media goes, and reads recordings to clone from
  * the uploads too.
  */
@@ -50,7 +56,7 @@ const service = createPythonService({
     TTS.device
   ],
   onGpu: TTS.device === "cuda",
-  pod: { name: "voice", options: { device: TTS.device } }
+  place: VOICE_PLACE
 })
 
 /**
@@ -74,6 +80,7 @@ const IS_MODEL: Record<Media.VoiceFamily, (files: string[]) => boolean> = {
  */
 export function findVoiceModels() {
   return findModelFolders({
+    place: VOICE_PLACE,
     defaultDir: TTS.modelDir,
     podList: "voice",
     isInstalledHere: () =>
@@ -111,14 +118,14 @@ export async function speakToFile(options: {
   if (control.isCanceled) throw new CanceledError()
 
   report("Starting the voice engine")
-  await claimGpu(service)
+  await claimGpu(VOICE_PLACE, service)
   await service.start()
   if (control.isCanceled) throw new CanceledError()
 
-  const file = engineFilePath("output", options.relativePath)
+  const file = engineFilePath(VOICE_PLACE, "output", options.relativePath)
   const reference =
     family === "voxcpm" && options.reference
-      ? await sendEngineFile(options.reference)
+      ? await sendEngineFile(VOICE_PLACE, options.reference)
       : null
 
   let seconds: number | null = null
@@ -148,7 +155,7 @@ export async function speakToFile(options: {
   if (seconds === null)
     throw new Error("The voice engine stopped before it finished speaking")
 
-  await fetchEngineFile(options.relativePath)
+  await fetchEngineFile(VOICE_PLACE, options.relativePath)
   return seconds
 }
 
@@ -184,7 +191,7 @@ export async function runVoiceJob(
   if (control.isCanceled) throw new CanceledError()
 
   report("Starting the voice engine")
-  await claimGpu(service)
+  await claimGpu(VOICE_PLACE, service)
   await service.start()
   if (control.isCanceled) throw new CanceledError()
 
@@ -201,7 +208,7 @@ export async function runVoiceJob(
     .innerJoin(schema.assets, eq(schema.assets.id, schema.jobInputs.assetId))
     .where(eq(schema.jobInputs.jobId, job.id))
     .limit(1)
-  const reference = recording ? await sendEngineFile(recording) : null
+  const reference = recording ? await sendEngineFile(VOICE_PLACE, recording) : null
 
   try {
     const events = service.stream<VoiceEvent>("/generate", {
@@ -209,7 +216,7 @@ export async function runVoiceJob(
       engine: family,
       lines: lines.map((text, index) => ({
         text,
-        file: engineFilePath("output", files[index])
+        file: engineFilePath(VOICE_PLACE, "output", files[index])
       })),
       description: params.description,
       seed: params.seed,
@@ -227,7 +234,7 @@ export async function runVoiceJob(
           break
         case "saved": {
           const relativePath = files[event.index]
-          await fetchEngineFile(relativePath)
+          await fetchEngineFile(VOICE_PLACE, relativePath)
           const local = assetFilePath({ root: "output", path: relativePath })
           if (!local) throw new Error(`A media path leaves its folder: ${relativePath}`)
 

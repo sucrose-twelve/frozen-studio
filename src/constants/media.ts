@@ -1,5 +1,6 @@
 export const JOB_KINDS = [
   "image",
+  "video",
   "cutout",
   "voice",
   "caption",
@@ -12,12 +13,14 @@ export const JOB_KINDS = [
  */
 export const STUDIO_MODES = [
   "image",
+  "video",
   "cutout",
   "voice"
 ] as const satisfies readonly Media.StudioMode[]
 
 export const JOB_KIND_LABELS: Record<Media.JobKind, string> = {
   image: "Image",
+  video: "Animate",
   cutout: "Cutout",
   voice: "Voice",
   caption: "Caption",
@@ -122,40 +125,18 @@ export const IMAGE_DEFAULT_SAMPLERS = {
 } as const satisfies Record<string, Media.ImageSampler>
 
 /**
- * How a Turbo build of Qwen-Image 2.1 is sampled. It was distilled to finish in exactly these 8 steps
- * without guidance, so none of it is adjustable:
- *
- * - `sigmas` are the noise levels of the model card (`sample_sigmas`), one more than there are steps. No
- *   scheduler ComfyUI has produces them, so the workflow passes them by hand.
- * - At CFG 1 the negative prompt is never read.
- */
-export const IMAGE_TURBO = {
-  steps: 8,
-  cfg: 1,
-  sampler: "euler",
-  sigmas: [1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0.0]
-} as const satisfies {
-  steps: number
-  cfg: number
-  sampler: Media.ImageSampler
-  sigmas: readonly number[]
-}
-
-/**
  * In the order the Image form lists their models. The first family that is installed is the default: its
  * first model is what the form starts on.
- * MOSS-Image leads because its pictures came out best of the three when the owner compared them.
+ * MOSS-Image leads because its pictures came out best when the owner compared the families.
  */
 export const IMAGE_FAMILIES = [
   "moss",
-  "qwen",
-  "iris"
+  "qwen"
 ] as const satisfies readonly Media.ImageFamily[]
 
 export const IMAGE_FAMILY_LABELS: Record<Media.ImageFamily, string> = {
   qwen: "Qwen-Image 2.1",
-  moss: "MOSS-Image",
-  iris: "Iris"
+  moss: "MOSS-Image"
 }
 
 export const IMAGE_DEFAULTS = {
@@ -171,9 +152,9 @@ type ImageSampling = {
   qualities: readonly { id: string; label: string; steps: number }[]
   samplers: { create: Media.ImageSampler; edit: Media.ImageSampler }
   /**
-   * How the family takes reference images: by itself, with its edit LoRA installed, or not at all.
+   * How the family takes reference images: by itself, or with its edit LoRA installed.
    */
-  editing: "built-in" | "lora" | "none"
+  editing: "built-in" | "lora"
   /**
    * The steps and guidance an edit starts from, when they differ from a new image's.
    */
@@ -188,8 +169,6 @@ type ImageSampling = {
  *   is what the original pipeline runs. It edits with a separate edit LoRA, whose author's settings are
  *   30 steps at CFG 4 with `euler`. That guidance is part of how the LoRA works: lower, and things that
  *   were not asked for start to appear in the picture.
- * - Iris: 30 steps at CFG 3 with `dpmpp_2m`, what the card of its GGUF release measured with (20 steps
- *   came out close to 30, 8 only as a rough preview). It is not distilled, and it has no editing.
  */
 export const IMAGE_FAMILY_SAMPLING: Record<Media.ImageFamily, ImageSampling> = {
   qwen: {
@@ -210,17 +189,6 @@ export const IMAGE_FAMILY_SAMPLING: Record<Media.ImageFamily, ImageSampling> = {
     samplers: { create: "er_sde", edit: "euler" },
     editing: "lora",
     edit: { steps: 30, cfg: 4 }
-  },
-  iris: {
-    steps: 30,
-    cfg: 3,
-    qualities: [
-      { id: "draft", label: "Draft", steps: 20 },
-      { id: "standard", label: "Standard", steps: 30 },
-      { id: "fine", label: "Fine", steps: 50 }
-    ],
-    samplers: { create: "dpmpp_2m", edit: "dpmpp_2m" },
-    editing: "none"
   }
 }
 
@@ -238,7 +206,46 @@ export const MOSS_EDIT_NEGATIVE = "worst quality, bad anatomy, watermark, jpeg a
  */
 export const LORA_STRENGTH = { min: 0, max: 2, step: 0.05, initial: 0.8 } as const
 
-export const MAX_REFERENCES = { image: 4, cutout: 12, caption: 8 } as const
+export const MAX_REFERENCES = { image: 4, video: 1, cutout: 12, caption: 8 } as const
+
+/**
+ * The lengths the Animate form offers. MiniMax-H3 is made for up to about 15 seconds in one go.
+ */
+export const VIDEO_SECONDS = [1, 2, 3, 5, 10, 15] as const
+
+export const VIDEO_RESOLUTIONS = [
+  480, 720
+] as const satisfies readonly Media.VideoResolution[]
+
+/**
+ * Pixel budget per resolution: the width and height are solved from it and the aspect ratio.
+ */
+export const VIDEO_AREAS: Record<Media.VideoResolution, number> = {
+  480: 832 * 480,
+  720: 1280 * 720
+}
+
+/**
+ * What the Animate form and the worker need to know about MiniMax-H3 (Sakura's GGUF build, on sd-cli).
+ *
+ * - `fps`: the frame rate it was made for, which the video and its sprite sheets play at
+ * - `frameStep`: its grid in time; a 2-second request of 49 frames came out as 56, so lengths are asked
+ *   for in whole steps
+ * - `sizeStep`: the grid the width and height are rounded to
+ * - `steps`: the build is distilled to 8 steps at CFG 1, what its card runs; 4 still gives a rough look
+ */
+export const VIDEO_SETTINGS = {
+  fps: 24,
+  frameStep: 8,
+  sizeStep: 32,
+  steps: { min: 4, max: 16, initial: 8 },
+  cfg: 1
+} as const
+
+/**
+ * Added to the prompt when the Animate form asks for a camera that stays put.
+ */
+export const STATIC_CAMERA_PROMPT = "Static camera, the camera does not move."
 
 /**
  * A voice job speaks one clip per line of its script.
@@ -373,6 +380,7 @@ export const GALLERY_PAGE_SIZE = 36
  */
 export const GALLERY_KINDS = [
   "image",
+  "video",
   "audio",
   "cutout"
 ] as const satisfies readonly Media.GalleryKind[]

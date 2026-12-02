@@ -1,5 +1,6 @@
 import { ENGINE_STATUS_TTL_SECONDS, REDIS_KEYS } from "@/constants"
 
+import { briefPlace, laneOf } from "./lane"
 import { redis } from "./redis"
 
 /**
@@ -11,28 +12,33 @@ export async function publishEvent(event: Engine.Event) {
 }
 
 /**
- * Puts jobs on the worker's queue, oldest first, and tells the browsers they are waiting, with what each
- * one is so a page can show it before loading it.
+ * Puts jobs on the worker's queues, oldest first, each on its lane's (`laneOf`), and tells the browsers
+ * they are waiting, with what each one is so a page can show it before loading it.
  *
- * @param jobs - Rows already saved with status `queued`
+ * @param jobs - Rows already saved with status `queued`, with their params, which pick the lane
  * @param options.isUrgent - Put them at the front, to run next: a chat reply someone is waiting for goes
  *   ahead of a batch of images
  */
 export async function enqueueJobs(
-  jobs: Engine.JobBrief[],
+  jobs: (Omit<Engine.JobBrief, "place"> & { params: Media.JobParams })[],
   { isUrgent = false }: { isUrgent?: boolean } = {}
 ) {
   if (jobs.length === 0) return
 
   const client = await redis()
-  const ids = jobs.map((job) => job.id)
-  // The worker takes from the right (BRPOP): the right end is the front of the queue
-  if (isUrgent) await client.rPush(REDIS_KEYS.queue, ids)
-  else await client.lPush(REDIS_KEYS.queue, ids)
+  for (const lane of ["local", "pod"] as const) {
+    const ids = jobs.filter((job) => laneOf(job.params) === lane).map((job) => job.id)
+    if (ids.length === 0) continue
+
+    // A lane takes from the right (BRPOP): the right end is the front of its queue
+    if (isUrgent) await client.rPush(REDIS_KEYS.queues[lane], ids)
+    else await client.lPush(REDIS_KEYS.queues[lane], ids)
+  }
   await Promise.all(
-    jobs.map((brief) =>
-      publishEvent({ type: "job", id: brief.id, status: "queued", brief })
-    )
+    jobs.map(({ params, ...rest }) => {
+      const brief: Engine.JobBrief = { ...rest, place: briefPlace(params) }
+      return publishEvent({ type: "job", id: brief.id, status: "queued", brief })
+    })
   )
 }
 
@@ -41,7 +47,11 @@ export async function enqueueJobs(
  */
 export async function dequeueJobs(ids: string[]) {
   const client = await redis()
-  await Promise.all(ids.map((id) => client.lRem(REDIS_KEYS.queue, 0, id)))
+  await Promise.all(
+    ids.flatMap((id) =>
+      Object.values(REDIS_KEYS.queues).map((queue) => client.lRem(queue, 0, id))
+    )
+  )
 }
 
 /**

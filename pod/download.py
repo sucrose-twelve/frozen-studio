@@ -6,8 +6,9 @@ doesn't is downloaded again, so running this again resumes where it stopped.
 
     python3 download.py [--only NAME ...]
 
-A gated repository (LTX 2.5) needs a Hugging Face token: HF_TOKEN in the environment, or the file
+A gated repository needs a Hugging Face token: HF_TOKEN in the environment, or the file
 `huggingface-cli login` writes. Without one it is skipped with a note, and everything else still downloads.
+Animate's models (MiniMax-H3 for sd-cli) come with download-video.sh instead.
 
 Standard library only, so it runs on the pod's system Python.
 """
@@ -42,16 +43,6 @@ MODELS = {
             ("moss_image_edit_lora_rank_64_bf16.safetensors", "comfyui/loras"),
         ],
     ),
-    "ltx-2.5": (
-        "Lightricks/LTX-2.5",
-        [
-            ("ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors", "comfyui/diffusion_models"),
-            ("gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors", "comfyui/text_encoders"),
-            ("ltx-2.5-video-vae-bf16.safetensors", "comfyui/vae"),
-            ("ltx-2.5-audio-vae-bf16.safetensors", "comfyui/vae"),
-            ("ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors", "comfyui/latent_upscale_models"),
-        ],
-    ),
     "birefnet": (
         "Comfy-Org/BiRefNet",
         [("birefnet.safetensors", "comfyui/background_removal")],
@@ -64,14 +55,7 @@ MODELS = {
         "huihui-ai/Huihui-Qwen3-VL-8B-Instruct-abliterated",
         [(None, "caption/Huihui-Qwen3-VL-8B-Instruct-abliterated")],
     ),
-    "voice": (
-        "openbmb/VoxCPM2",
-        [(None, "tts/VoxCPM2")],
-    ),
-    "voice-clone": (
-        "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
-        [(None, "tts/Qwen3-TTS-12Hz-1.7B-Base")],
-    ),
+    # No voice models: Voice runs on the PC only
 }
 
 CHUNK = 8 * 1024 * 1024

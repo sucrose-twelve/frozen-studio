@@ -9,7 +9,6 @@ import {
   envSchema,
   podSchema,
   redisSchema,
-  sdCppSchema,
   ttsSchema
 } from "./validator.zod"
 
@@ -22,7 +21,6 @@ export type ComfySchema = z.infer<typeof comfySchema>
 export type TtsSchema = z.infer<typeof ttsSchema>
 export type CaptionSchema = z.infer<typeof captionSchema>
 export type ChatSchema = z.infer<typeof chatSchema>
-export type SdCppSchema = z.infer<typeof sdCppSchema>
 export type PodSchema = z.infer<typeof podSchema>
 
 export const ENV = envSchema.parse({
@@ -71,11 +69,6 @@ export const CHAT = chatSchema.parse({
   server: process.env.CHAT_SERVER,
   modelDir: process.env.CHAT_MODEL_DIR,
   context: process.env.CHAT_CONTEXT
-})
-
-export const SDCPP = sdCppSchema.parse({
-  cli: process.env.SDCPP_CLI,
-  modelDirs: process.env.SDCPP_MODEL_DIRS
 })
 
 // An empty value in .env means "not set", not a malformed value

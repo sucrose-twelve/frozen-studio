@@ -8,14 +8,16 @@ import { useCallback, useMemo, useState } from "react"
 
 import type { AssetView, JobDetail } from "@/actions/jobs/read"
 import { JOB_KIND_LABELS } from "@/constants"
-import { loraLabel, modelLabel } from "@/libs/image-model"
+import { loraLabel } from "@/libs/image-model"
 import { scriptLines } from "@/libs/job"
+import { modelLabel } from "@/libs/model-name"
 import { cls } from "@/libs/utils"
 
 import { CopyText } from "../../components/copy-text"
 import { ResultActions } from "../../components/result-actions"
+import { SpriteSheetButton } from "../../components/sprite-sheet"
 import { VoiceClip } from "../../components/voice-clip"
-import { resultFacts, voiceFacts } from "../../utils"
+import { aspectOf, resultFacts, voiceFacts } from "../../utils"
 import { ImageSlider } from "./image-slider"
 
 /**
@@ -39,6 +41,44 @@ function FactChips({ facts }: Readonly<{ facts: string[] }>) {
         </Chip>
       ))}
     </div>
+  )
+}
+
+/**
+ * The images a job started from, as small thumbnails under a heading. Nothing when it had none.
+ */
+function InputImages({
+  title,
+  inputs
+}: Readonly<{
+  title: string
+  inputs: AssetView[]
+}>) {
+  if (inputs.length === 0) return null
+
+  return (
+    <section className='flex flex-col gap-2'>
+      <h3 className='text-sm font-semibold'>{title}</h3>
+      {/* Each image at its own shape, uncropped, so a reference reads as what the job saw */}
+      <ul className='grid grid-cols-4 items-start gap-2'>
+        {inputs.map((input) => (
+          <li
+            key={input.id}
+            style={{ aspectRatio: aspectOf(input) }}
+            className='bg-surface-secondary w-full overflow-hidden rounded-sm'>
+            <Image
+              src={input.url}
+              alt=''
+              width={input.width}
+              height={input.height}
+              sizes='120px'
+              quality={75}
+              className='size-full object-contain'
+            />
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 
@@ -136,30 +176,50 @@ function ImageView({
         {job.prompt ? <CopyText title='Prompt' text={job.prompt} /> : null}
         {negative ? <CopyText title='Negative prompt' text={negative} /> : null}
 
-        {job.inputs.length > 0 ? (
-          <section className='flex flex-col gap-2'>
-            <h3 className='text-sm font-semibold'>
-              {job.kind === "cutout" ? "Cut out from" : "References"}
-            </h3>
-            <ul className='flex flex-wrap gap-2'>
-              {job.inputs.map((input) => (
-                <li
-                  key={input.id}
-                  className='bg-surface-secondary size-16 overflow-hidden rounded-sm'>
-                  <Image
-                    src={input.url}
-                    alt=''
-                    width={input.width}
-                    height={input.height}
-                    sizes='64px'
-                    quality={75}
-                    className='size-full object-cover'
-                  />
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
+        <InputImages
+          title={job.kind === "cutout" ? "Cut out from" : "References"}
+          inputs={job.inputs}
+        />
+      </ViewerPanel>
+    </>
+  )
+}
+
+/**
+ * A video: the player, and beside it the model and settings, the prompt, the image it started on, and the
+ * sprite sheet builder when the job saved its frames.
+ */
+function VideoView({ job, video }: Readonly<{ job: JobDetail; video: AssetView }>) {
+  const facts = useMemo(
+    () => [
+      ...(job.params.kind === "video" ? [modelLabel(job.params.model)] : []),
+      ...resultFacts(job, video)
+    ],
+    [job, video]
+  )
+
+  return (
+    <>
+      <div className='use-dot-grid grid min-h-0 place-items-center p-4'>
+        <video
+          src={video.url}
+          poster={job.inputs[0]?.url}
+          controls
+          loop
+          autoPlay
+          muted
+          playsInline
+          className='max-h-full max-w-full rounded-sm object-contain'
+        />
+      </div>
+      <ViewerPanel
+        job={job}
+        heading='Result'
+        footer={<ResultActions job={job} asset={video} />}>
+        <FactChips facts={facts} />
+        {job.prompt ? <CopyText title='Prompt' text={job.prompt} /> : null}
+        <InputImages title='Started from' inputs={job.inputs} />
+        <SpriteSheetButton job={job} />
       </ViewerPanel>
     </>
   )
@@ -176,7 +236,7 @@ function VoiceView({ job }: Readonly<{ job: JobDetail }>) {
   // The recording the voice was cloned from, the job's one audio input
   const recording = job.inputs.find((input) => input.kind === "audio") ?? null
   const facts = useMemo(
-    () => [...(params ? [params.model] : []), ...voiceFacts(job)],
+    () => [...(params ? [modelLabel(params.model)] : []), ...voiceFacts(job)],
     [job, params]
   )
 
@@ -225,7 +285,7 @@ function VoiceView({ job }: Readonly<{ job: JobDetail }>) {
 /**
  * One result of the gallery opened in a dialog, laid out like the studio: the result on the left, and on
  * the right what made it, with the same actions as the studio's canvas. A picture opens its job's pictures
- * in a slider; a voice clip opens its whole job, every clip in a list.
+ * in a slider, a video its player; a voice clip opens its whole job, every clip in a list.
  *
  * A tile's link opens it (`?asset=`), and the server renders it with that asset's job; the page gives it a
  * `key` per asset, so each one mounts open. Closing shuts the dialog at once and takes the param out of the
@@ -278,6 +338,8 @@ export function GalleryViewer({
           )}>
           {isVoice ? (
             <VoiceView job={job} />
+          ) : slides[0]?.kind === "video" ? (
+            <VideoView job={job} video={slides[0]} />
           ) : (
             <ImageView job={job} slides={slides} assetId={assetId} />
           )}

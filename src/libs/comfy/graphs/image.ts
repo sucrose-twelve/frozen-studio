@@ -2,10 +2,9 @@ import {
   IMAGE_DEFAULT_SAMPLERS,
   IMAGE_FAMILY_LABELS,
   IMAGE_FAMILY_SAMPLING,
-  IMAGE_TURBO,
   MOSS_EDIT_NEGATIVE
 } from "@/constants"
-import { imageFamily, isGgufFile, isTurboImageModel } from "@/libs/image-model"
+import { imageFamily } from "@/libs/image-model"
 
 import {
   GraphBuilder,
@@ -74,26 +73,17 @@ function applyLora(builder: GraphBuilder, model: NodeRef, lora: ImageOptions["lo
  *   model card's advice).
  * - Unless a sampler is asked for, a new image and an edit each get the one known to work for them
  *   (`IMAGE_DEFAULT_SAMPLERS` says which, and why they differ).
- * - A Turbo model ignores `steps`, `cfg` and `sampler` and runs its fixed schedule (`IMAGE_TURBO`).
- * - A model in a GGUF file goes through the loader ComfyUI-GGUF adds for those.
  *
  * @returns The decoded image batch
  */
 function addQwenImage(builder: GraphBuilder, options: ImageOptions): NodeRef {
   const isEdit = options.references.length > 0
-  const isTurbo = isTurboImageModel(options.model)
 
-  const loaded = isGgufFile(options.model)
-    ? builder.add(
-        "UnetLoaderGGUF",
-        { unet_name: options.model },
-        "Loading the image model"
-      )
-    : builder.add(
-        "UNETLoader",
-        { unet_name: options.model, weight_dtype: "default" },
-        "Loading the image model"
-      )
+  const loaded = builder.add(
+    "UNETLoader",
+    { unet_name: options.model, weight_dtype: "default" },
+    "Loading the image model"
+  )
   const model = applyLora(builder, loaded, options.lora)
   const textEncoder = builder.add(
     "CLIPLoader",
@@ -143,46 +133,24 @@ function addQwenImage(builder: GraphBuilder, options: ImageOptions): NodeRef {
     }
   }
 
-  let sampled: NodeRef
-  if (isTurbo) {
-    // KSampler can only take a named scheduler, and Turbo's noise levels are not one of them
-    const guider = builder.add("CFGGuider", {
+  const sampled = builder.add(
+    "KSampler",
+    {
       model: cached,
+      seed: options.seed,
+      steps: options.steps,
+      cfg: options.cfg,
+      sampler_name:
+        options.sampler ??
+        (isEdit ? IMAGE_DEFAULT_SAMPLERS.edit : IMAGE_DEFAULT_SAMPLERS.create),
+      scheduler: "simple",
       positive: encoded,
       negative: output(encoded, 1),
-      cfg: IMAGE_TURBO.cfg
-    })
-    sampled = builder.add(
-      "SamplerCustomAdvanced",
-      {
-        noise: builder.add("RandomNoise", { noise_seed: options.seed }),
-        guider,
-        sampler: builder.add("KSamplerSelect", { sampler_name: IMAGE_TURBO.sampler }),
-        sigmas: builder.add("ManualSigmas", { sigmas: IMAGE_TURBO.sigmas.join(", ") }),
-        latent_image: latent
-      },
-      "Painting"
-    )
-  } else {
-    sampled = builder.add(
-      "KSampler",
-      {
-        model: cached,
-        seed: options.seed,
-        steps: options.steps,
-        cfg: options.cfg,
-        sampler_name:
-          options.sampler ??
-          (isEdit ? IMAGE_DEFAULT_SAMPLERS.edit : IMAGE_DEFAULT_SAMPLERS.create),
-        scheduler: "simple",
-        positive: encoded,
-        negative: output(encoded, 1),
-        latent_image: latent,
-        denoise: 1
-      },
-      "Painting"
-    )
-  }
+      latent_image: latent,
+      denoise: 1
+    },
+    "Painting"
+  )
 
   return builder.add("VAEDecode", { samples: sampled, vae }, "Decoding the image")
 }
@@ -335,7 +303,7 @@ function addMossImage(builder: GraphBuilder, options: ImageOptions): NodeRef {
  *
  * @param image - `Engine.Models.image`: what is installed, per family
  * @returns The decoded image batch
- * @throws {Error} When the model's family is missing a part (text encoder, VAE), or doesn't run on ComfyUI
+ * @throws {Error} When the model's family is missing a part (text encoder, VAE)
  */
 function addImage(
   builder: GraphBuilder,
@@ -345,8 +313,7 @@ function addImage(
   const family = imageFamily(request.model)
   const installed = image?.[family]
   const textEncoder = request.textEncoder ?? installed?.textEncoders[0]
-  // Iris is the family without a VAE, and stable-diffusion.cpp is what runs it
-  if (!installed?.vae || !textEncoder || family === "iris") {
+  if (!installed?.vae || !textEncoder) {
     throw new Error(`${IMAGE_FAMILY_LABELS[family]} isn't installed in ComfyUI`)
   }
 

@@ -6,8 +6,8 @@ import { freeComfyMemory, isComfyOnline } from "@/libs/comfy/client"
 import { logger } from "@/libs/logger"
 
 import {
-  isPodMode,
   podModels,
+  podTunnelPort,
   readPodServiceLog,
   startPodService,
   stopPodService,
@@ -21,7 +21,7 @@ type ServiceOptions = {
    */
   name: string
   /**
-   * What the header's status list calls it: "Caption · Ministral 3".
+   * What the header's status list calls it: "Caption", "Caption · Pod".
    */
   label: string
   /**
@@ -40,10 +40,14 @@ type ServiceOptions = {
    */
   onGpu?: boolean
   /**
-   * What the pod's agent calls it, and the options it starts it with there. In pod mode the agent runs the
-   * service with folders of its own, so `python`, `script` and `args` are not used.
+   * Where it runs. On the pod its agent runs it with folders of its own, so `python`, `script` and `args`
+   * are not used, and the tunnel brings `port` here as `podTunnelPort(port)`.
    */
-  pod: { name: PodServiceName; options?: Record<string, unknown> }
+  place: Engine.Place
+  /**
+   * What the pod's agent calls it, and the options it starts it with there. Only read on the pod.
+   */
+  pod?: { name: PodServiceName; options?: Record<string, unknown> }
 }
 
 /**
@@ -66,6 +70,10 @@ const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
  * all on exit.
  */
 export type GpuService = {
+  /**
+   * Which GPU it holds VRAM on: this PC's, or the pod's.
+   */
+  place: Engine.Place
   /**
    * Whether its models are in VRAM. One that runs on the CPU keeps them in RAM: `claimGpu` neither has it
    * let go nor clears the card for it.
@@ -103,7 +111,10 @@ export function registerService(service: GpuService) {
 }
 
 export function createPythonService(options: ServiceOptions): PythonService {
-  const baseUrl = `http://127.0.0.1:${options.port}`
+  const isOnPod = options.place === "pod"
+  const port = isOnPod ? podTunnelPort(options.port) : options.port
+  const baseUrl = `http://127.0.0.1:${port}`
+  const podName = options.pod?.name ?? (options.name as PodServiceName)
   let child: ChildProcess | null = null
   // The last lines the service printed, to explain a start that failed
   let recentOutput: string[] = []
@@ -127,7 +138,7 @@ export function createPythonService(options: ServiceOptions): PythonService {
    * takes the whole tree. On a pod its agent does the stopping.
    */
   async function stop() {
-    if (isPodMode) return stopPodService(options.pod.name)
+    if (isOnPod) return stopPodService(podName)
     if (!child) return
 
     if (process.platform === "win32" && child.pid) {
@@ -148,7 +159,7 @@ export function createPythonService(options: ServiceOptions): PythonService {
    */
   async function start() {
     if (await readHealth()) return
-    if (isPodMode) return startOnPod()
+    if (isOnPod) return startOnPod()
 
     recentOutput = []
     const started = spawn(
@@ -200,12 +211,12 @@ export function createPythonService(options: ServiceOptions): PythonService {
   }
 
   /**
-   * `start` on a pod: its agent starts the process, and the service answers through the tunnel on the same
-   * port as it would here.
+   * `start` on a pod: its agent starts the process on `port` there, and the service answers through the
+   * tunnel.
    */
   async function startOnPod() {
-    await startPodService(options.pod.name, {
-      ...options.pod.options,
+    await startPodService(podName, {
+      ...options.pod?.options,
       port: options.port
     })
 
@@ -218,7 +229,7 @@ export function createPythonService(options: ServiceOptions): PythonService {
       await delay(500)
     }
 
-    const log = await readPodServiceLog(options.pod.name)
+    const log = await readPodServiceLog(podName)
     await stop()
     throw new Error(
       [`The ${options.name} engine didn't start on the pod.`, ...log]
@@ -289,10 +300,11 @@ export function createPythonService(options: ServiceOptions): PythonService {
     const health = await readHealth()
     const state = !health ? "standby" : health.loaded ? "loaded" : "online"
 
-    return { name: options.label, state, address: `127.0.0.1:${options.port}` }
+    return { name: options.label, state, address: `127.0.0.1:${port}` }
   }
 
   const service: PythonService = {
+    place: options.place,
     onGpu: options.onGpu ?? true,
     start,
     stop,
@@ -313,29 +325,32 @@ export function describeServices() {
 
 /**
  * The models a service can run, by name: the folders beside its default model (that one included) which
- * `isModel` accepts, the default first so a form starts on it. In pod mode the folders are the pod's, as its
- * agent listed them; `isInstalledHere` is only asked otherwise.
+ * `isModel` accepts, the default first so a form starts on it. On the pod the folders are the pod's, as its
+ * agent listed them; `isInstalledHere` is only asked for this PC.
  *
  * A service is started with that parent folder as its `--models-root`, and each request names the folder to
  * load.
  *
+ * @param place - Whose models: this PC's or the pod's
  * @param defaultDir - The default model's folder, from the environment. Its name is the default on a pod too
  * @param podList - Which of the pod's lists this service reads
  * @param isInstalledHere - Whether the service's program and environment are on this machine
  * @param isModel - Whether a folder holds a model this service can load, from the names directly inside it
  */
 export function findModelFolders(options: {
+  place: Engine.Place
   defaultDir: string
   podList: "voice" | "caption"
   isInstalledHere: () => boolean
   isModel: (folder: ModelFolder) => boolean
 }) {
   const preferred = path.basename(path.resolve(options.defaultDir))
-  const folders: ModelFolder[] = isPodMode
-    ? (podModels()?.[options.podList] ?? [])
-    : options.isInstalledHere()
-      ? listModelFolders(path.dirname(path.resolve(options.defaultDir)))
-      : []
+  const folders: ModelFolder[] =
+    options.place === "pod"
+      ? (podModels()?.[options.podList] ?? [])
+      : options.isInstalledHere()
+        ? listModelFolders(path.dirname(path.resolve(options.defaultDir)))
+        : []
 
   return folders
     .filter(options.isModel)
@@ -362,23 +377,27 @@ function listModelFolders(root: string): ModelFolder[] {
 }
 
 /**
- * Clears the card for whoever works next. The engines share one GPU and their models don't fit side by side,
- * so before a job everything else gives its VRAM back: the other services' models, and ComfyUI's unless the
- * job runs on ComfyUI itself. Jobs of one kind in a row pay nothing. A service on the CPU is left out both
- * ways: it needs no VRAM, and its models in RAM don't stand in anyone's way.
+ * Clears a card for whoever works next. The engines on one GPU share it and their models don't fit side by
+ * side, so before a job everything else on that GPU gives its VRAM back: the other services' models, and
+ * that ComfyUI's unless the job runs on ComfyUI itself. The other GPU (this PC's, or the pod's) is left
+ * alone. Jobs of one kind in a row pay nothing. A service on the CPU is left out both ways: it needs no
+ * VRAM, and its models in RAM don't stand in anyone's way.
  *
+ * @param place - Which GPU: this PC's or the pod's
  * @param user - Who works next, and so keeps its models: a service, `"comfy"` for a ComfyUI job, or
- *   `null` for an engine that holds nothing between jobs (stable-diffusion.cpp)
+ *   `null` for an engine that holds nothing between jobs
  */
-export async function claimGpu(user: GpuService | "comfy" | null) {
+export async function claimGpu(place: Engine.Place, user: GpuService | "comfy" | null) {
   if (user !== null && user !== "comfy" && !user.onGpu) return
 
-  const others = services.filter((service) => service !== user && service.onGpu)
+  const others = services.filter(
+    (service) => service !== user && service.place === place && service.onGpu
+  )
   const unloaded = await Promise.all(others.map((service) => service.unload()))
   let hasFreed = unloaded.some(Boolean)
 
-  if (user !== "comfy" && (await isComfyOnline())) {
-    await freeComfyMemory().catch(() => undefined)
+  if (user !== "comfy" && (await isComfyOnline(place))) {
+    await freeComfyMemory(place).catch(() => undefined)
     hasFreed = true
   }
   if (hasFreed) await delay(VRAM_HANDOVER_MS)

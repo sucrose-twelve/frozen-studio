@@ -12,6 +12,7 @@ import {
   SPEECH_LANGUAGES
 } from "@/constants"
 import { useEngine, useStore } from "@/hooks"
+import { modelLabel } from "@/libs/model-name"
 import { voiceCloning, voiceFamily } from "@/libs/voice-model"
 
 import { FieldRow, FormSection } from "../../components/form-parts"
@@ -62,7 +63,7 @@ export function CharacterVoice({
     [allModels]
   )
   const modelOptions = useMemo(
-    () => (models ?? []).map((name) => ({ id: name, label: name })),
+    () => (models ?? []).map((name) => ({ id: name, label: modelLabel(name) })),
     [models]
   )
   const job = jobId ? jobs[jobId] : undefined

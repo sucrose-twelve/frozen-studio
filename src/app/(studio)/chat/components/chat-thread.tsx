@@ -6,8 +6,8 @@ import { useRouter } from "next/navigation"
 import { useCallback, useEffect, useRef, useState, useTransition } from "react"
 
 import { cancelJob } from "@/actions/jobs/update"
-import { ACTIVE_JOB_STATUSES, CHAT_MAX_MESSAGE_LENGTH } from "@/constants"
-import { useStore } from "@/hooks"
+import { ACTIVE_JOB_STATUSES, CHAT_MAX_MESSAGE_LENGTH, POD_ONLY_NOTES } from "@/constants"
+import { useEngine, useStore } from "@/hooks"
 
 import { requestReply, sendMessage } from "../actions/create"
 import type { ChatThread } from "../actions/read"
@@ -24,9 +24,13 @@ const FOLLOW_MARGIN_PX = 120
  *
  * Enter sends, Shift+Enter starts a new line. While a reply is on the way, Send becomes Stop; the text
  * written so far stays. A chat that ends on the user's message (after a reply was deleted) offers Reply.
+ *
+ * Replies are written on the GPU pod only: with the engines on this machine, a note over the box says so,
+ * and Send and Reply are off. The chats themselves can still be read and edited.
  */
 export function ChatThreadView({ thread }: Readonly<{ thread: ChatThread | null }>) {
   const router = useRouter()
+  const engine = useEngine()
   const [isRefreshing, startRefresh] = useTransition()
   const replies = useStore((state) => state.replies)
   const jobs = useStore((state) => state.jobs)
@@ -41,6 +45,8 @@ export function ChatThreadView({ thread }: Readonly<{ thread: ChatThread | null 
   const isBusy = !!activeStatus && ACTIVE_JOB_STATUSES.includes(activeStatus)
   const last = thread?.messages.at(-1) ?? null
   const lastText = last ? (replies[last.id]?.text ?? last.content) : ""
+  // With the worker offline there is no knowing; the action refuses then if it has to
+  const isOffPod = !!engine && !engine.isPodMode
 
   const refresh = useCallback(() => startRefresh(() => router.refresh()), [router])
 
@@ -91,9 +97,9 @@ export function ChatThreadView({ thread }: Readonly<{ thread: ChatThread | null 
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
       if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return
       event.preventDefault()
-      if (!isBusy && !isSending) void handleSend()
+      if (!isBusy && !isSending && !isOffPod) void handleSend()
     },
-    [isBusy, isSending, handleSend]
+    [isBusy, isSending, isOffPod, handleSend]
   )
 
   const handleScroll = useCallback(() => {
@@ -159,6 +165,10 @@ export function ChatThreadView({ thread }: Readonly<{ thread: ChatThread | null 
 
       <div className='px-6 pb-6'>
         <div className='mx-auto flex w-full max-w-3xl flex-col gap-2'>
+          {isOffPod ? (
+            <p className='text-warning text-xs'>{POD_ONLY_NOTES.chat}</p>
+          ) : null}
+
           {last?.role === "user" && !isBusy ? (
             <div className='flex items-center justify-between gap-3'>
               <p className='text-muted text-xs'>Your last message has no reply.</p>
@@ -166,6 +176,7 @@ export function ChatThreadView({ thread }: Readonly<{ thread: ChatThread | null 
                 variant='secondary'
                 size='sm'
                 isPending={isSending}
+                isDisabled={isOffPod}
                 onPress={() => void handleReply(last.id)}>
                 Reply
               </Button>
@@ -202,7 +213,7 @@ export function ChatThreadView({ thread }: Readonly<{ thread: ChatThread | null 
                   variant='primary'
                   size='sm'
                   isPending={isSending || isRefreshing}
-                  isDisabled={!text.trim()}
+                  isDisabled={!text.trim() || isOffPod}
                   onPress={handleSend}>
                   <SendHorizontal size={14} strokeWidth={1.75} />
                   Send

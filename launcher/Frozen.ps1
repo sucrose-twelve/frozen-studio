@@ -16,9 +16,9 @@
 # since it may be someone's, but is asked to drop its models. And a launcher that starts after one that
 # died stops what that one left behind first.
 #
-# With a GPU pod (POD_URL in .env) the engines run on the pod, not here: no ComfyUI is started (its port
-# carries the tunnel to the pod's), the worker rents the pod as it starts, and quitting lets the pod go
-# before the worker is ended, so nothing is left billing.
+# With a GPU pod (POD_URL in .env) some engines run on the pod and some here: this PC's ComfyUI starts as
+# usual (the tunnel brings the pod's ComfyUI out on another port), the worker rents the pod as it starts,
+# and quitting lets the pod go before the worker is ended, so nothing is left billing.
 #
 #   powershell -ExecutionPolicy Bypass -File launcher\Frozen.ps1                    start
 #   powershell -ExecutionPolicy Bypass -File launcher\Frozen.ps1 -Dev               start with the dev server
@@ -216,13 +216,13 @@ function Stop-Orphans {
     return $count
 }
 
-# The engines the worker starts all live in this project's folders: the two Python services, sd-cli and
+# The engines the worker starts all live in this project's folders: the two Python services and
 # llama-server.
 # One that is still alive when Frozen quits (its worker was started by hand, or the service was) would keep
 # its model in VRAM, so quitting stops every one of them, whoever started it.
 function Stop-Engines {
     $here = [regex]::Escape($Root)
-    $pattern = "$here[\\/](tts|caption)[\\/]server\.py|$here[\\/](sdcpp|chat)[\\/]"
+    $pattern = "$here[\\/](tts|caption)[\\/]server\.py|$here[\\/]chat[\\/]"
     Get-CimInstance Win32_Process |
         Where-Object { $_.CommandLine -and $_.CommandLine -match $pattern } |
         ForEach-Object { Stop-ProcessTree $_.ProcessId }
@@ -232,8 +232,7 @@ function Stop-Engines {
 # running, but asked to drop its models, so the VRAM comes back all the same. One that nobody owns any more
 # (the program that started it is gone) is stopped like the rest.
 function Clear-Comfy {
-    # Its port is the tunnel to the pod's, which goes with the worker
-    if ($isPodMode -or $script:started.ContainsKey('comfyui')) { return }
+    if ($script:started.ContainsKey('comfyui')) { return }
 
     $listener = Get-NetTCPConnection -LocalPort $comfyPort -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $listener) { return }
@@ -350,7 +349,7 @@ if ((Stop-Orphans) -gt 0) {
 
 # ---------- ComfyUI ----------
 
-if (-not $isPodMode -and -not (Test-Url "$comfyUrl/system_stats")) {
+if (-not (Test-Url "$comfyUrl/system_stats")) {
     # Comfy Desktop's own configuration says where ComfyUI is installed and where its models are, so the
     # headless server sees exactly what the desktop app would.
     try {

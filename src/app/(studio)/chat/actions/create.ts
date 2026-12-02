@@ -5,7 +5,8 @@ import { randomUUID } from "node:crypto"
 import { and, eq, inArray, sql } from "drizzle-orm"
 import { z } from "zod"
 
-import { ACTIVE_JOB_STATUSES, CHAT_SAMPLING } from "@/constants"
+import { ACTIVE_JOB_STATUSES, CHAT_SAMPLING, POD_ONLY_NOTES } from "@/constants"
+import { POD } from "@/constants/env"
 import { db, schema } from "@/drizzle"
 import { jobDetails, randomSeed } from "@/libs/job"
 import { enqueueJobs, readEngineStatus } from "@/libs/queue"
@@ -25,12 +26,14 @@ import { readActiveReply } from "./read"
 type Chat = typeof schema.chats.$inferSelect
 
 /**
- * Whether a chat's model can run: the worker reports it installed. Without the worker there is no knowing,
- * and the job waits in the queue like any other.
+ * Whether a chat's model can run: the engines are on the GPU pod, and the worker reports it installed.
+ * Without the worker there is no knowing, and the job waits in the queue like any other.
  */
 async function checkModel(model: string) {
+  if (!POD.url) return POD_ONLY_NOTES.chat
+
   const engine = await readEngineStatus()
-  if (engine && !engine.models.chat?.models.includes(model)) {
+  if (engine && !engine.podEngine?.models.chat?.models.includes(model)) {
     return `The chat model ${model} isn't installed. Pick another one in the chat's settings.`
   }
   return null
@@ -71,9 +74,12 @@ async function queueReply(chat: Chat, parentId: string) {
     return job.id
   })
 
-  await enqueueJobs([{ id: jobId, kind: "chat", details: jobDetails("", params) }], {
-    isUrgent: true
-  })
+  await enqueueJobs(
+    [{ id: jobId, kind: "chat", details: jobDetails("", params), params }],
+    {
+      isUrgent: true
+    }
+  )
   return jobId
 }
 
@@ -283,6 +289,8 @@ export async function speakMessage(input: unknown) {
     .where(eq(schema.chatMessages.id, parsed.data.id))
     .limit(1)
   if (!row) return { ok: false as const, message: "That message was deleted" }
+  // The translation runs on the chat model, so speaking is part of the Chat menu
+  if (!POD.url) return { ok: false as const, message: POD_ONLY_NOTES.chat }
   if (!row.voice) {
     return {
       ok: false as const,
@@ -313,9 +321,12 @@ export async function speakMessage(input: unknown) {
     .update(schema.chatMessages)
     .set({ speechJobId: jobId, speechText: null })
     .where(eq(schema.chatMessages.id, parsed.data.id))
-  await enqueueJobs([{ id: jobId, kind: "speech", details: jobDetails("", params) }], {
-    isUrgent: true
-  })
+  await enqueueJobs(
+    [{ id: jobId, kind: "speech", details: jobDetails("", params), params }],
+    {
+      isUrgent: true
+    }
+  )
 
   return { ok: true as const, jobId }
 }
@@ -375,9 +386,12 @@ export async function createVoiceSample(input: unknown) {
     chatModel: null
   }
   const jobId = await queueSpeech(params)
-  await enqueueJobs([{ id: jobId, kind: "speech", details: jobDetails("", params) }], {
-    isUrgent: true
-  })
+  await enqueueJobs(
+    [{ id: jobId, kind: "speech", details: jobDetails("", params), params }],
+    {
+      isUrgent: true
+    }
+  )
 
   return { ok: true as const, jobId }
 }

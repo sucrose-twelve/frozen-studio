@@ -1,4 +1,4 @@
-import { Images } from "@keyline-icons/react"
+import { Film, Images } from "@keyline-icons/react"
 import { Star } from "@keyline-icons/react/fill"
 import type { Metadata } from "next"
 import Image from "next/image"
@@ -71,16 +71,33 @@ function GalleryTile({ item, href }: Readonly<{ item: GalleryItem; href: string 
           "relative block w-full overflow-hidden rounded-sm",
           asset.role === "cutout" ? "use-checkerboard" : "bg-surface-secondary"
         )}>
-        <Image
-          src={asset.url}
-          alt={item.prompt || "Result"}
-          width={asset.width}
-          height={asset.height}
-          // A row grows past `--row-height` to fill the width, but rarely past 1.5 times it
-          sizes={`${Math.ceil(aspect * 360)}px`}
-          quality={75}
-          className='size-full object-cover transition-[scale] duration-300 ease-in-out group-hover:scale-101'
-        />
+        {asset.kind === "video" ? (
+          <>
+            {/* Only the metadata loads, and the fragment puts the first frame on screen */}
+            <video
+              src={`${asset.url}#t=0.1`}
+              preload='metadata'
+              muted
+              playsInline
+              aria-label={item.prompt || "Result"}
+              className='size-full object-cover transition-[scale] duration-300 ease-in-out group-hover:scale-101'
+            />
+            <span className='bg-night/70 text-frost absolute bottom-2 left-2 grid size-7 place-items-center rounded-sm'>
+              <Film size={14} strokeWidth={1.75} aria-hidden />
+            </span>
+          </>
+        ) : (
+          <Image
+            src={asset.url}
+            alt={item.prompt || "Result"}
+            width={asset.width}
+            height={asset.height}
+            // A row grows past `--row-height` to fill the width, but rarely past 1.5 times it
+            sizes={`${Math.ceil(aspect * 360)}px`}
+            quality={75}
+            className='size-full object-cover transition-[scale] duration-300 ease-in-out group-hover:scale-101'
+          />
+        )}
 
         {item.setSize > 1 ? (
           <span className='bg-night/70 text-frost absolute top-2 left-2 inline-flex h-7 items-center gap-1 rounded-sm px-2 text-xs font-medium tabular-nums'>

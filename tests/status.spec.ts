@@ -23,7 +23,9 @@ console.log(
       })
     : "worker offline"
 )
-console.log("queue:", await client.lRange(REDIS_KEYS.queue, 0, -1))
+for (const [lane, queue] of Object.entries(REDIS_KEYS.queues)) {
+  console.log(`queue ${lane}:`, await client.lRange(queue, 0, -1))
+}
 
 const jobs = await db
   .select({

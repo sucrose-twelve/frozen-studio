@@ -87,11 +87,11 @@ Buttons that act on one result live in `asset-buttons.tsx` (`DownloadButton`,
 delete with its confirmation. `VoiceClip` is one voice clip as a row (its line, a player,
 its buttons), shared by the studio's voice result and the gallery's viewer. The gallery
 shows voice as one `VoiceCard` per job (date, the start of the script, model, voice, clip
-count); a card opens the viewer, which lists every clip of the job. A
-caption's result is text (`caption-result.tsx`): each piece has a copy button, and its
-prompts go to the Image form as a `Prefill` with `prompt`, which changes the form's text
-and nothing else. Send a `Prefill` with `usePrefill`, not the store's `requestPrefill`: it
-also goes to the page the form is on.
+count); a card opens the viewer, which lists every clip of the job. A caption's result is
+text (`caption-result.tsx`): each piece has a copy button, and its prompts go to the Image
+form as a `Prefill` with `prompt`, which changes the form's text and nothing else. Send a
+`Prefill` with `usePrefill`, not the store's `requestPrefill`: it also goes to the page
+the form is on.
 
 **Every setting is visible.** Don't tuck settings into a `Disclosure`, accordion or
 "Advanced" toggle: the owner asked for them to be shown outright, with the less-used ones
@@ -100,8 +100,8 @@ in their own zone under a `FormDivider` and an "Advanced" `FormSection`.
 A control that can't apply right now stays on screen, disabled, with its description
 saying why ("Needs a background removal model in ComfyUI."), rather than disappearing. The
 one exception is the Image form's **Reference images**: the owner asked for it to be
-hidden for a model that can't edit (`canEditImages`: Turbo, Iris, Sakura, and MOSS-Image
-without its edit LoRA), and references already picked are removed with a toast saying why.
+hidden for a model that can't edit (`canEditImages`: MOSS-Image, for now), and references
+already picked are removed with a toast saying why.
 
 One-line fields are all **36px** tall: `.input` and `.select__trigger` are set to `h-9` in
 `custom.css` (HeroUI's padding made them 38px); `NumberField` is 36px already.

@@ -281,7 +281,7 @@ export async function runChatJob(
   if (control.isCanceled) throw new CanceledError()
 
   report("Starting the chat engine")
-  await claimGpu(llama)
+  await claimGpu(llama.place, llama)
   await llama.start(params.model, () => report("Loading the chat model"))
 
   const abort = new AbortController()

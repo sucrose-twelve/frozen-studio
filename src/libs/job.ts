@@ -1,6 +1,9 @@
+import { clamp } from "es-toolkit"
+
 import type {
   CaptionValidator,
   ImageValidator,
+  VideoValidator,
   VoiceValidator
 } from "@/actions/jobs/validator.zod"
 import {
@@ -8,13 +11,13 @@ import {
   CAPTION_STYLE_LABELS,
   IMAGE_SAMPLER_LABELS,
   IMAGE_SIZES,
-  IMAGE_TURBO,
   SPEECH_LANGUAGE_LABELS,
-  STUDIO_MODES
+  STUDIO_MODES,
+  VIDEO_SETTINGS
 } from "@/constants"
 
-import { chatModelLabel } from "./chat"
-import { imageEngine, isTurboImageModel, loraLabel, modelLabel } from "./image-model"
+import { loraLabel } from "./image-model"
+import { modelLabel } from "./model-name"
 import { voiceLabel } from "./voice-model"
 
 /**
@@ -35,34 +38,60 @@ export function randomSeed() {
  * Turns a validated image form into the parameters stored with the job: the pixel size behind the aspect and
  * tier, and a seed when none was given.
  *
- * - A Turbo model runs its own schedule whatever the form says, so that is what gets stored.
- * - The cut-out copy is made by ComfyUI in the same run, so a job on stable-diffusion.cpp has none; the
- *   result's own "Cut out" button does it afterwards.
  */
 export function toImageParams(input: ImageValidator): Media.ImageParams {
   const size = input.aspect ? IMAGE_SIZES[input.aspect][input.tier] : null
-  const sampling = isTurboImageModel(input.model)
-    ? { steps: IMAGE_TURBO.steps, cfg: IMAGE_TURBO.cfg, sampler: null }
-    : { steps: input.steps, cfg: input.cfg, sampler: input.sampler }
-
   return {
     kind: "image",
+    place: input.place,
     model: input.model,
     textEncoder: input.textEncoder,
-    // Kept for a Turbo model too, where it does nothing, so a reuse on another model brings it back
     negative: input.negative,
     aspect: input.aspect,
     tier: input.tier,
     width: size?.[0] ?? null,
     height: size?.[1] ?? null,
     count: input.count,
-    steps: sampling.steps,
-    cfg: sampling.cfg,
-    sampler: sampling.sampler,
+    steps: input.steps,
+    cfg: input.cfg,
+    sampler: input.sampler,
     lora: input.lora ? { name: input.lora, strength: input.loraStrength } : null,
     seed: input.seed ?? randomSeed(),
-    shouldRemoveBackground:
-      input.shouldRemoveBackground && imageEngine(input.textEncoder) === "comfy"
+    shouldRemoveBackground: input.shouldRemoveBackground
+  }
+}
+
+/**
+ * Turns a validated Animate form into the parameters stored with the job. The steps are kept inside the
+ * model's range, and cut-out frames need the frames to be saved at all.
+ *
+ * @param models - What the engine has installed, or `null` when the worker hasn't reported
+ * @returns The parameters, or a `message` when the chosen model isn't installed
+ */
+export function toVideoParams(
+  input: VideoValidator,
+  models: Engine.Models | null
+): { ok: true; params: Media.VideoParams } | { ok: false; message: string } {
+  // With the worker offline the list is unknown, and the job waits in the queue either way
+  if (models?.video && !models.video.models.includes(input.model)) {
+    return { ok: false, message: "That video model isn't installed any more." }
+  }
+
+  return {
+    ok: true,
+    params: {
+      kind: "video",
+      model: input.model,
+      seconds: input.seconds,
+      resolution: input.resolution,
+      aspect: input.aspect,
+      isStaticCamera: input.isStaticCamera,
+      hasSound: input.hasSound,
+      steps: clamp(input.steps, VIDEO_SETTINGS.steps.min, VIDEO_SETTINGS.steps.max),
+      seed: input.seed ?? randomSeed(),
+      shouldSaveFrames: input.shouldSaveFrames,
+      shouldRemoveBackground: input.shouldSaveFrames && input.shouldRemoveBackground
+    }
   }
 }
 
@@ -135,6 +164,7 @@ export function toCaptionParams(
     ok: true,
     params: {
       kind: "caption",
+      place: input.place,
       model: input.model,
       mode: input.mode,
       style: input.style
@@ -166,25 +196,34 @@ export function jobDetails(prompt: string, params: Media.JobParams): string[] {
       ]
 
       return [
-        imageEngine(params.textEncoder) === "sdcpp"
-          ? `${modelLabel(params.model)} · sd.cpp`
-          : modelLabel(params.model),
+        modelLabel(params.model),
         `${size} · ${images}`,
         `${params.steps} steps · CFG ${params.cfg} · ${sampler}`,
         extras.filter(Boolean).join(" · ")
       ]
     }
+    case "video":
+      return [
+        modelLabel(params.model),
+        `${params.seconds}s · ${params.resolution}p${params.hasSound === false ? " · silent" : ""}`,
+        `${params.steps} steps · seed ${params.seed}`,
+        params.shouldSaveFrames
+          ? params.shouldRemoveBackground
+            ? "Cut-out frames"
+            : "Frames"
+          : ""
+      ].filter(Boolean)
     case "voice": {
       const lines = scriptLines(prompt).length
       return [
-        params.model,
+        modelLabel(params.model),
         `${voiceLabel(params.voice)} voice`,
         `${lines === 1 ? "1 line" : `${lines} lines`} · seed ${params.seed}`
       ]
     }
     case "caption":
       return [
-        params.model,
+        modelLabel(params.model),
         params.mode === "prompts"
           ? `${CAPTION_MODE_LABELS.prompts} · ${CAPTION_STYLE_LABELS[params.style]}`
           : CAPTION_MODE_LABELS.answer
@@ -193,7 +232,7 @@ export function jobDetails(prompt: string, params: Media.JobParams): string[] {
       return ["Background removal"]
     case "chat":
       return [
-        chatModelLabel(params.model),
+        modelLabel(params.model),
         `Temperature ${params.sampling.temperature} · up to ${params.sampling.maxTokens} tokens`
       ]
     case "speech":

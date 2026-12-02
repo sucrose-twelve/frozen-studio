@@ -6,6 +6,7 @@ import { db, schema } from "@/drizzle"
 import { assetColumns, jobColumns } from "@/drizzle/table-columns"
 import { lastPageOf, toPagination } from "@/drizzle/utils"
 import { jobDetails, scriptLines } from "@/libs/job"
+import { briefPlace } from "@/libs/lane"
 import { assetFileName } from "@/libs/media"
 import { voiceLabel } from "@/libs/voice-model"
 
@@ -53,6 +54,10 @@ export type JobDetail = {
   inputs: AssetView[]
   outputs: AssetView[]
   cutouts: AssetView[]
+  /**
+   * A video's frames, in order, when its job saved them for sprite sheets.
+   */
+  frames: AssetView[]
 }
 
 export type GalleryItem = {
@@ -200,7 +205,8 @@ export async function readActiveJobs(): Promise<ActiveJob[]> {
     id: job.id,
     kind: job.kind,
     status: job.status,
-    details: jobDetails(job.prompt, job.params)
+    details: jobDetails(job.prompt, job.params),
+    place: briefPlace(job.params)
   }))
 }
 
@@ -239,7 +245,8 @@ export async function readJob(id: string): Promise<JobDetail | null> {
     finishedAt: job.finishedAt?.getTime() ?? null,
     inputs: inputs.map((row) => toAssetView(row.asset)),
     outputs: byRole.output ?? [],
-    cutouts: byRole.cutout ?? []
+    cutouts: byRole.cutout ?? [],
+    frames: byRole.frame ?? []
   }
 }
 
@@ -281,8 +288,8 @@ export async function readAssets(ids: string[]): Promise<AssetView[]> {
  *
  * Voice clips are listed by job instead (`readVoiceGallery`).
  *
- * @param query.kind - Images, or `"cutout"`: the transparent copies, whichever kind of job made them.
- *   They are images too, and are left out of `"image"` so each shows once
+ * @param query.kind - Images, videos, or `"cutout"`: the transparent copies, whichever kind of job made
+ *   them. They are images too, and are left out of `"image"` so each shows once
  * @param query.favorites - Only favorites
  */
 export async function readGallery(query: {
@@ -302,7 +309,7 @@ export async function readGallery(query: {
     ),
     query.kind === "cutout"
       ? eq(schema.assets.role, "cutout")
-      : and(eq(schema.assets.kind, "image"), ne(schema.assets.role, "cutout")),
+      : and(eq(schema.assets.kind, query.kind), ne(schema.assets.role, "cutout")),
     query.favorites ? eq(schema.assets.isFavorite, true) : undefined
   )
 

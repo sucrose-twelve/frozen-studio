@@ -14,6 +14,7 @@ import NextLink from "next/link"
 import { useRouter } from "next/navigation"
 import { useCallback, useState } from "react"
 
+import { POD_ONLY_NOTES } from "@/constants"
 import { useEngine } from "@/hooks"
 import { cls } from "@/libs/utils"
 
@@ -139,7 +140,7 @@ export function ChatSidebar({
   const engine = useEngine()
   const { showChat, showCharacter } = useChatQuery()
   const [isCreating, setIsCreating] = useState(false)
-  const model = engine?.models.chat?.models[0] ?? null
+  const model = engine?.podEngine?.models.chat?.models[0] ?? null
   const character = characters.find((item) => item.id === openCharacterId) ?? null
 
   const handleNewChat = useCallback(async () => {
@@ -213,16 +214,19 @@ export function ChatSidebar({
           <Button
             variant='secondary'
             fullWidth
-            isDisabled={!model}
+            isDisabled={!model || (!!engine && !engine.isPodMode)}
             isPending={isCreating}
             onPress={() => void handleNewChat()}>
             <MessagePlus size={16} strokeWidth={1.75} />
             New chat
           </Button>
         ) : null}
-        {character && !model ? (
+        {character && engine && !engine.isPodMode ? (
+          <p className='text-warning text-xs'>{POD_ONLY_NOTES.chat}</p>
+        ) : character && !model ? (
           <p className='text-muted text-xs'>
-            Needs llama-server and a GGUF model in chat/models.
+            The pod&apos;s chat models show once it has been on. Start the GPU pod from
+            the header.
           </p>
         ) : null}
       </div>

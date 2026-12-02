@@ -3,25 +3,54 @@ import { asc, eq } from "drizzle-orm"
 import { REDIS_KEYS } from "@/constants"
 import { POD } from "@/constants/env"
 import { db, schema } from "@/drizzle"
+import type { Job } from "@/drizzle/types"
+import { gpusOf, laneOf, needsPod, placeOf } from "@/libs/lane"
 import { logger } from "@/libs/logger"
 import { publishEvent } from "@/libs/queue"
 import { redis, redisDedicated } from "@/libs/redis"
 
-import { CanceledError, connectComfySocket } from "./comfy-socket"
+import { CanceledError, connectComfySockets } from "./comfy-socket"
 import {
   isAnotherWorkerRunning,
   setRunningJob,
   startEngineMonitor,
   waitForComfy
 } from "./engine"
+import { isPodMode } from "./pod"
 import { isPodManaged, resumePod, startPod, stopPod } from "./pod-control"
-import { processJob, runsOnComfy, runsOnPod, type RunControl } from "./process"
-import { stopSdCpp } from "./sdcpp"
+import { processJob, runsOnComfy, type RunControl } from "./process"
 import { stopServices } from "./service"
 
 const STOPPED_MESSAGE = "Interrupted: the worker stopped while this job was running"
 
-let current: RunControl | null = null
+/**
+ * The job each lane is running. The lanes run side by side: this PC's and, with a pod set up, the pod's.
+ */
+const current: Record<Engine.Place, RunControl | null> = { local: null, pod: null }
+
+/**
+ * One lock per GPU, held by the job that uses it for its whole run. A lane only ever needs its own,
+ * except a chat message's speech, which uses both (`gpusOf`): the lock keeps it from sharing this PC's
+ * card with a job of the other lane.
+ */
+const gpuLocks: Record<Engine.Place, Promise<void>> = {
+  local: Promise.resolve(),
+  pod: Promise.resolve()
+}
+
+/**
+ * Waits for a GPU and takes it.
+ *
+ * @returns Gives it back
+ */
+async function lockGpu(place: Engine.Place) {
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  const before = gpuLocks[place]
+  gpuLocks[place] = before.then(() => held)
+  await before
+  return release
+}
 
 async function readJob(jobId: string) {
   const [job] = await db
@@ -42,11 +71,11 @@ async function finishJob(jobId: string, status: Media.JobStatus, error: string |
 }
 
 /**
- * Puts the queue back in step with the database after a restart.
+ * Puts the queues back in step with the database after a restart.
  *
  * - A job still marked `running` belonged to a worker that is gone: it failed.
- * - A `queued` job missing from the Redis list (Redis was flushed, or the push never happened) is pushed
- *   again, oldest first.
+ * - A `queued` job missing from its lane's list (Redis was flushed, the push never happened, or it waited
+ *   in the single list from before there were lanes) is pushed again, oldest first.
  */
 async function recover() {
   const interrupted = await db
@@ -56,74 +85,44 @@ async function recover() {
     .returning({ id: schema.jobs.id })
 
   const queued = await db
-    .select({ id: schema.jobs.id })
+    .select({ id: schema.jobs.id, params: schema.jobs.params })
     .from(schema.jobs)
     .where(eq(schema.jobs.status, "queued"))
     .orderBy(asc(schema.jobs.createdAt))
 
   const client = await redis()
-  const listed = new Set(await client.lRange(REDIS_KEYS.queue, 0, -1))
-  const missing = queued.filter((job) => !listed.has(job.id)).map((job) => job.id)
-  if (missing.length > 0) await client.lPush(REDIS_KEYS.queue, missing)
+  await client.del(REDIS_KEYS.legacyQueue)
+  let missing = 0
+  for (const lane of ["local", "pod"] as const) {
+    const queue = REDIS_KEYS.queues[lane]
+    const listed = new Set(await client.lRange(queue, 0, -1))
+    const ids = queued
+      .filter((job) => laneOf(job.params) === lane && !listed.has(job.id))
+      .map((job) => job.id)
+    if (ids.length > 0) await client.lPush(queue, ids)
+    missing += ids.length
+  }
 
-  if (interrupted.length > 0 || missing.length > 0) {
-    logger(`Recovered: ${interrupted.length} interrupted, ${missing.length} re-queued`)
+  if (interrupted.length > 0 || missing > 0) {
+    logger(`Recovered: ${interrupted.length} interrupted, ${missing} re-queued`)
   }
 }
 
 /**
- * Runs one job from the queue to its end, whatever that end is.
- *
- * A job that is no longer `queued` was canceled or deleted while it waited and is skipped. If ComfyUI isn't
- * up yet the job keeps waiting as `queued`, so it can still be canceled the cheap way. Voice and caption
- * jobs don't run on ComfyUI and don't wait for it.
+ * Runs one job to its end, whatever that end is, with the GPUs it uses held (`gpusOf`).
  */
-async function runJob(jobId: string) {
-  let job = await readJob(jobId)
-  if (job?.status !== "queued") return
-
-  if (isPodManaged && runsOnPod(job.params)) {
-    const report = (label: string) =>
-      void publishEvent({ type: "progress", id: jobId, label, value: 0, max: 0 })
-    report("Starting the GPU pod (a few minutes)")
-    try {
-      await startPod()
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      await finishJob(jobId, "failed", `The GPU pod didn't start: ${message}`)
-      return
-    }
-
-    job = await readJob(jobId)
-    if (job?.status !== "queued") return
-  }
-
-  if (runsOnComfy(job.params)) {
-    await waitForComfy(
-      () =>
-        void publishEvent({
-          type: "progress",
-          id: jobId,
-          label: "Waiting for ComfyUI to start",
-          value: 0,
-          max: 0
-        })
-    )
-
-    job = await readJob(jobId)
-    if (job?.status !== "queued") return
-  }
-
+async function run(lane: Engine.Place, job: Job) {
+  const jobId = job.id
   const startedAt = new Date()
   const control: RunControl = { jobId, cancel: null, isCanceled: false }
-  current = control
+  current[lane] = control
 
   await db
     .update(schema.jobs)
     .set({ status: "running", startedAt, error: null })
     .where(eq(schema.jobs.id, jobId))
   await publishEvent({ type: "job", id: jobId, status: "running" })
-  await setRunningJob(jobId)
+  await setRunningJob(lane, jobId)
 
   const name = `${job.kind} job ${jobId.slice(0, 8)}`
   try {
@@ -140,8 +139,65 @@ async function runJob(jobId: string) {
       logger(`Failed ${name}: ${message}`, startedAt)
     }
   } finally {
-    current = null
-    await setRunningJob(null)
+    current[lane] = null
+    await setRunningJob(lane, null)
+  }
+}
+
+/**
+ * Takes one job from a lane's queue and runs it.
+ *
+ * A job that is no longer `queued` was canceled or deleted while it waited and is skipped. A pod job
+ * starts the pod first. If its ComfyUI isn't up yet the job keeps waiting as `queued`, so it can still be
+ * canceled the cheap way. Then it takes the GPUs it uses, waiting while a job of the other lane holds one.
+ */
+async function runJob(lane: Engine.Place, jobId: string) {
+  let job = await readJob(jobId)
+  if (job?.status !== "queued") return
+
+  const report = (label: string) =>
+    void publishEvent({ type: "progress", id: jobId, label, value: 0, max: 0 })
+
+  if (isPodManaged && needsPod(job.params)) {
+    report("Starting the GPU pod (a few minutes)")
+    try {
+      await startPod()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      await finishJob(jobId, "failed", `The GPU pod didn't start: ${message}`)
+      return
+    }
+
+    job = await readJob(jobId)
+    if (job?.status !== "queued") return
+  }
+
+  if (runsOnComfy(job.params)) {
+    const place = placeOf(job.params)
+    await waitForComfy(place, () =>
+      report(
+        place === "pod"
+          ? "Waiting for the pod's ComfyUI to start"
+          : "Waiting for ComfyUI to start"
+      )
+    )
+
+    job = await readJob(jobId)
+    if (job?.status !== "queued") return
+  }
+
+  const releases: (() => void)[] = []
+  try {
+    for (const gpu of gpusOf(job.params)) {
+      // Only a job of the other lane can hold it, and only while a chat message is spoken
+      if (gpu !== lane) report("Waiting for this PC's GPU")
+      releases.push(await lockGpu(gpu))
+    }
+
+    job = await readJob(jobId)
+    if (job?.status === "queued") await run(lane, job)
+  } finally {
+    for (const release of releases) release()
   }
 }
 
@@ -156,14 +212,32 @@ async function handleControl(message: string) {
     return
   }
 
-  if (current?.jobId !== control.id) return
-  current.isCanceled = true
-  await current.cancel?.()
+  const running = Object.values(current).find((run) => run?.jobId === control.id)
+  if (!running) return
+  running.isCanceled = true
+  await running.cancel?.()
 }
 
 /**
- * The worker: takes jobs off the Redis queue one at a time (one GPU, one job) and runs them on their engine,
- * while reporting its status and listening for cancel requests. Runs until the process is stopped.
+ * Takes a lane's jobs off its queue one at a time and runs them, until the worker stops. BRPOP holds its
+ * connection for the whole wait, so each lane gets a connection of its own.
+ */
+async function runLane(lane: Engine.Place, isStopping: () => boolean) {
+  const client = await redisDedicated()
+  while (!isStopping()) {
+    const popped = await client.brPop(REDIS_KEYS.queues[lane], 5).catch(() => null)
+    if (!popped) continue
+
+    await runJob(lane, popped.element).catch((error: Error) =>
+      logger(`Lane ${lane}: ${error.message}`)
+    )
+  }
+}
+
+/**
+ * The worker: takes jobs off the Redis queues and runs them on their engines, one at a time per GPU: one
+ * lane for this PC and, with a pod set up, one for the pod, side by side. Meanwhile it reports its status
+ * and listens for cancel requests. Runs until the process is stopped.
  */
 export async function startWorker() {
   logger("Worker starting")
@@ -174,7 +248,7 @@ export async function startWorker() {
 
   await recover()
 
-  connectComfySocket()
+  connectComfySockets()
   const stopMonitor = startEngineMonitor()
   // In the background: jobs wait for it through startPod if it is still connecting. Started by the
   // launcher, the worker also rents one at once when none was left running
@@ -187,8 +261,6 @@ export async function startWorker() {
     handleControl(message).catch((error: Error) => logger(`Control: ${error.message}`))
   })
 
-  // BRPOP holds its connection for the whole wait, so the queue gets one of its own
-  const queueClient = await redisDedicated()
   let isStopping = false
 
   const stop = async () => {
@@ -197,12 +269,14 @@ export async function startWorker() {
     logger("Worker stopping")
     stopMonitor()
 
-    if (current) {
-      await current.cancel?.().catch(() => undefined)
-      await finishJob(current.jobId, "failed", STOPPED_MESSAGE).catch(() => undefined)
-    }
+    await Promise.all(
+      Object.values(current).map(async (running) => {
+        if (!running) return
+        await running.cancel?.().catch(() => undefined)
+        await finishJob(running.jobId, "failed", STOPPED_MESSAGE).catch(() => undefined)
+      })
+    )
     await stopServices()
-    stopSdCpp()
     // Nobody would be left to let the pod go once it is idle, and it bills by the second
     if (isPodManaged) await stopPod().catch(() => undefined)
 
@@ -214,8 +288,6 @@ export async function startWorker() {
   process.on("SIGTERM", stop)
 
   logger("Worker ready, waiting for jobs")
-  while (!isStopping) {
-    const popped = await queueClient.brPop(REDIS_KEYS.queue, 5).catch(() => null)
-    if (popped) await runJob(popped.element)
-  }
+  const lanes: Engine.Place[] = isPodMode ? ["local", "pod"] : ["local"]
+  await Promise.all(lanes.map((lane) => runLane(lane, () => isStopping)))
 }

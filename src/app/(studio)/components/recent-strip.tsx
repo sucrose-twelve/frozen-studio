@@ -5,6 +5,7 @@ import {
   AudioLines,
   CircleAlert,
   CircleSlash,
+  Film,
   ScanText,
   Scissors
 } from "@keyline-icons/react"
@@ -77,6 +78,16 @@ function RecentJob({
         ) : job.kind === "cutout" ? (
           <span className='bg-night/70 text-frost absolute right-1 bottom-1 grid size-5 place-items-center rounded-sm'>
             <Scissors size={11} strokeWidth={2} />
+          </span>
+        ) : job.kind === "video" ? (
+          // Its cover is the image it started on, if any; a video from text alone has none
+          <span
+            className={
+              cover
+                ? "bg-night/70 text-frost absolute right-1 bottom-1 grid size-5 place-items-center rounded-sm"
+                : "text-glacier absolute inset-0 grid place-items-center"
+            }>
+            <Film size={cover ? 11 : 24} strokeWidth={cover ? 2 : 1.5} />
           </span>
         ) : job.kind === "caption" ? (
           <span className='bg-night/70 text-frost absolute right-1 bottom-1 grid size-5 place-items-center rounded-sm'>

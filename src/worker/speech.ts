@@ -38,7 +38,7 @@ async function translate(
   report: (label: string) => void
 ) {
   report("Translating into Japanese")
-  await claimGpu(llama)
+  await claimGpu(llama.place, llama)
   await llama.start(chatModel, () => report("Loading the chat model"))
 
   const format = chatFormat(chatModel)

@@ -41,27 +41,26 @@ in `node_modules/@heroui/styles/dist/components/`.
 
 ## Stack
 
-| Layer        | Tool                                                                   | Notes                                                       |
-| ------------ | ---------------------------------------------------------------------- | ----------------------------------------------------------- |
-| Runtime / PM | bun                                                                    | `bun add`, `bun run`, `bunx` — never npm/yarn/pnpm          |
-| Framework    | Next.js 16.4                                                           | App Router, `cacheComponents: true`, plain SSR              |
-| UI runtime   | React 19.3                                                             | **No React Compiler** — memoize manually                    |
-| Styling      | Tailwind CSS v4                                                        | CSS-first `@theme` in `src/styles/theme.css`, `cls()` merge |
-| UI library   | HeroUI v3 (`@heroui/react`, `@heroui/styles`)                          | Compound components — see [ui](references/ui-components.md) |
-| Icons        | Keyline (`@keyline-icons/react`)                                       | Outline by default, `/fill` for small solid marks           |
-| Database     | Drizzle ORM 1.0 (rc) + `postgres` (js)                                 | Relational Queries v2 (`defineRelations`), `drizzle-kit`    |
-| Queue        | Redis (`redis` v6)                                                     | List + pub/sub — see [engine](references/engine.md)         |
-| Engine       | ComfyUI, driven by `src/worker/`                                       | The app never calls it — see [engine](references/engine.md) |
-| Engine (2nd) | stable-diffusion.cpp in `sdcpp/` (`sd-cli`, one run per job)           | Image jobs with a GGUF text encoder                         |
-| Voice        | VoxCPM2, Qwen3-TTS in `tts/` (Python 3.12, `tts/.venv-design`)         | Started by the worker — see [engine](references/engine.md)  |
-| Caption      | Ministral 3 8B in `caption/` (Python 3.12, PyTorch, transformers 5)    | Started by the worker — see [engine](references/engine.md)  |
-| Chat         | llama.cpp `llama-server` in `chat/`, GGUF models                       | Started by the worker — see [engine](references/engine.md)  |
-| Validation   | Zod v4                                                                 | env, Server Action input, forms                             |
-| URL state    | nuqs v2                                                                | `createSearchParamsCache` on the server                     |
-| Forms        | react-hook-form v7 + `@hookform/resolvers`                             | Zod resolver, shares the action's validator                 |
-| Client state | zustand v5                                                             | Store-per-request via React context                         |
-| Utilities    | es-toolkit, date-fns v4                                                | es-toolkit replaces lodash                                  |
-| Formatting   | Prettier 3.9 + `@ianvs/prettier-plugin-sort-imports` + tailwind plugin | `prettier.config.mjs` is the source of truth                |
+| Layer        | Tool                                                                        | Notes                                                       |
+| ------------ | --------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Runtime / PM | bun                                                                         | `bun add`, `bun run`, `bunx` — never npm/yarn/pnpm          |
+| Framework    | Next.js 16.4                                                                | App Router, `cacheComponents: true`, plain SSR              |
+| UI runtime   | React 19.3                                                                  | **No React Compiler** — memoize manually                    |
+| Styling      | Tailwind CSS v4                                                             | CSS-first `@theme` in `src/styles/theme.css`, `cls()` merge |
+| UI library   | HeroUI v3 (`@heroui/react`, `@heroui/styles`)                               | Compound components — see [ui](references/ui-components.md) |
+| Icons        | Keyline (`@keyline-icons/react`)                                            | Outline by default, `/fill` for small solid marks           |
+| Database     | Drizzle ORM 1.0 (rc) + `postgres` (js)                                      | Relational Queries v2 (`defineRelations`), `drizzle-kit`    |
+| Queue        | Redis (`redis` v6)                                                          | List + pub/sub — see [engine](references/engine.md)         |
+| Engine       | ComfyUI, driven by `src/worker/`                                            | The app never calls it — see [engine](references/engine.md) |
+| Voice        | VoxCPM2, Qwen3-TTS in `tts/` (Python 3.12, `tts/.venv-design`)              | Started by the worker — see [engine](references/engine.md)  |
+| Caption      | Qwen3-VL (abliterated) in `caption/` (Python 3.12, PyTorch, transformers 5) | Started by the worker — see [engine](references/engine.md)  |
+| Chat         | llama.cpp `llama-server` in `chat/`, GGUF models                            | Started by the worker — see [engine](references/engine.md)  |
+| Validation   | Zod v4                                                                      | env, Server Action input, forms                             |
+| URL state    | nuqs v2                                                                     | `createSearchParamsCache` on the server                     |
+| Forms        | react-hook-form v7 + `@hookform/resolvers`                                  | Zod resolver, shares the action's validator                 |
+| Client state | zustand v5                                                                  | Store-per-request via React context                         |
+| Utilities    | es-toolkit, date-fns v4                                                     | es-toolkit replaces lodash                                  |
+| Formatting   | Prettier 3.9 + `@ianvs/prettier-plugin-sort-imports` + tailwind plugin      | `prettier.config.mjs` is the source of truth                |
 
 ## Reference files — read the one that matches the task
 
@@ -124,6 +123,11 @@ in `node_modules/@heroui/styles/dist/components/`.
   [ui-components.md](references/ui-components.md#screen-size).
 - **Test with neutral prompts.** What the models do with other subject matter is the
   owner's to try.
+- **Image and Animate tests draw anime characters.** The owner only makes anime-style
+  work, so a still life (a teapot, a chair) proves nothing. A test job shows one or two
+  characters doing something ordinary (reading, cooking, walking, playing a game), and its
+  prompt starts with `masterpiece, best quality, ultra-detailed anime illustration`. On
+  the PC or the pod alike; Voice, Caption and Cutout tests are unaffected.
 - **Downloads need the owner's go-ahead** (models, Python packages): say what, from where,
   and how big, then wait.
 - **ComfyUI is a separate program.** The app and the worker don't start or stop it (only

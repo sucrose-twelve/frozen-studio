@@ -18,6 +18,7 @@ import {
 } from "@/constants"
 import { useEngine, useStore } from "@/hooks"
 import { scriptLines } from "@/libs/job"
+import { modelLabel } from "@/libs/model-name"
 import { voiceCloning, voiceFamily, voiceLabel } from "@/libs/voice-model"
 
 import { useDefaultModel } from "../hooks/use-default-model"
@@ -64,7 +65,7 @@ export function VoiceForm({ isActive }: Readonly<{ isActive: boolean }>) {
 
   const models = engine?.models.voice?.models
   const modelOptions = useMemo(
-    () => (models ?? []).map((name) => ({ id: name, label: name })),
+    () => (models ?? []).map((name) => ({ id: name, label: modelLabel(name) })),
     [models]
   )
   // With no model yet, the form shows the first family's notes

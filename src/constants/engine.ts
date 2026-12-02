@@ -3,8 +3,11 @@
  * with other projects.
  */
 export const REDIS_KEYS = {
-  // List of job ids waiting for the worker (LPUSH by the app, RPUSH for a chat reply, BRPOP by the worker)
-  queue: "frozen:queue",
+  // Lists of job ids waiting for the worker, one per lane (`laneOf`): LPUSH by the app, RPUSH for a chat
+  // reply, BRPOP by the lane
+  queues: { local: "frozen:queue:local", pod: "frozen:queue:pod" },
+  // The single list from before there were lanes; the worker empties it on start
+  legacyQueue: "frozen:queue",
   // JSON `Engine.Status`, rewritten by the worker with a short TTL
   engine: "frozen:engine",
   // Pub/sub channel of `Engine.Event`, relayed to browsers by `/api/events`
@@ -35,3 +38,31 @@ export const MEDIA_FOLDER = "frozen"
  */
 export const VRAM_USER_MIN_GB = 0.3
 export const VRAM_WARNING_GB = 1
+
+/**
+ * Why Animate and Chat can't run while the engines are on this machine: their models are on the GPU pod
+ * only. The forms show it over their submit button, and the actions refuse with it.
+ */
+export const POD_ONLY_NOTES = {
+  video: "Animate runs on the GPU pod only. Set POD_URL in .env to use it.",
+  chat: "Chat runs on the GPU pod only. Set POD_URL in .env to use it."
+} as const
+
+/**
+ * What the forms call each place an engine can run.
+ */
+export const PLACE_LABELS: Record<Engine.Place, string> = {
+  pod: "GPU pod",
+  local: "This PC"
+}
+
+/**
+ * Why a job can't run on the pod while none is set up, for the forms and the actions.
+ */
+export const NO_POD_NOTE = "No GPU pod is set up. Set POD_URL in .env to use it."
+
+/**
+ * How far the tunnel moves the pod's engines on this PC: the pod's ComfyUI, which listens on 8188 there,
+ * answers on 18188 here, beside this PC's own ComfyUI on 8188. The pod's agent keeps its port.
+ */
+export const POD_PORT_OFFSET = 10_000

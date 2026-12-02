@@ -4,13 +4,17 @@ When the engines run on a rented GPU machine (a Runpod pod) instead of the owner
 programs or read files there itself. This small HTTP service does it for the worker, through the same SSH
 tunnel that carries the engines' own ports:
 
-    GET  /health                   {status, roots, memory}: the media folders here, RAM and VRAM
+    GET  /health                   {status, roots, memory, isSettingUp}: the media folders here, RAM and VRAM,
+                                   and whether a setup script is running
     GET  /models                   what the voice, caption and chat engines can load here
     PUT  /files/<root>/<path>      writes a media file the engines will read (a reference image, a sample)
     GET  /files/<root>/<path>      reads one they wrote (an image, a voice clip)
     POST /services/<name>/start    starts voice, caption or chat, or restarts it with other options
     POST /services/<name>/stop     stops it, which frees its VRAM
     GET  /services/<name>          {running, options, log}: the last lines it printed
+    POST /video/start              runs one Animate job on sd-cli (MiniMax-H3): a video, and its frames if asked
+    POST /video/stop               stops it
+    GET  /video                    {running, exitCode, progress, files, log}: how the last one is doing
 
 ComfyUI is not one of the services: like on the PC it is a separate program, started by start.sh.
 
@@ -38,6 +42,124 @@ STOP_GRACE_SECONDS = 10
 
 # How many lines of a service's output are kept, to explain a start that failed
 LOG_LINES = 40
+
+
+# What sd-cli prints as it works, and what Animate's progress says then
+VIDEO_STAGES = (
+    ("loading tensors from", "Loading the models"),
+    ("computing condition graph", "Reading the prompt"),
+    ("sampling started", "Drawing the frames"),
+    ("computing vae decode", "Decoding the frames"),
+    ("audio VAE", "Making the sound"),
+    ("save result video", "Saving the video"),
+)
+
+# A step counter in sd-cli's output: "|=====>   | 3/8 - 10.53it/s"
+VIDEO_STEP = re.compile(r"\|\s*(\d+)/(\d+)\s+-\s+[\d.]+it/s")
+
+
+class VideoRun:
+    """One Animate job on sd-cli at a time: started on request, watched through /video, stopped on request.
+
+    sd-cli loads its models for every run and holds nothing between runs, so there is no service to keep up.
+    It writes an MP4 with sound (through FFmpeg); the frames, when asked for, are cut from it afterwards.
+    """
+
+    def __init__(self, build_command, log_dir):
+        self.build_command = build_command
+        self.log_path = log_dir / "video.log"
+        self.process = None
+        self.exit_code = None
+        self.progress = {"label": "Starting", "value": 0, "max": 0}
+        self.files = []
+        self.log = deque(maxlen=LOG_LINES)
+        self.lock = threading.Lock()
+
+    def is_running(self):
+        return self.process is not None and self.process.poll() is None
+
+    def start(self, options):
+        """Raises ValueError when the options are refused (a model that isn't here, a path outside the media)."""
+        with self.lock:
+            if self.is_running():
+                raise ValueError("A video is already being made")
+
+            command, video, frames = self.build_command(options)
+            video.parent.mkdir(parents=True, exist_ok=True)
+            self.exit_code = None
+            self.progress = {"label": "Starting", "value": 0, "max": 0}
+            self.files = []
+            self.log.clear()
+            self.process = subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            threading.Thread(target=self._watch, args=(self.process, video, frames), daemon=True).start()
+
+    def stop(self):
+        with self.lock:
+            process = self.process
+            if process is None or process.poll() is not None:
+                return
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+    def _watch(self, process, video, frames):
+        with open(self.log_path, "a", encoding="utf-8") as log_file:
+            pending = b""
+            while chunk := process.stdout.read1(4096):
+                pending += chunk
+                # Its step counters redraw one line with \r; every redraw is news
+                *lines, pending = re.split(rb"[\r\n]", pending)
+                for raw in lines:
+                    line = raw.decode("utf-8", errors="replace").strip()
+                    if line:
+                        self._read_line(line, log_file)
+            code = process.wait()
+
+        if code == 0 and frames is not None:
+            self.progress = {"label": "Saving the frames", "value": 0, "max": 0}
+            frames.mkdir(parents=True, exist_ok=True)
+            code = subprocess.run(
+                ["ffmpeg", "-v", "error", "-y", "-i", str(video), str(frames / "frame_%05d.png")],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+            ).returncode
+        if code == 0:
+            self.files = [video, *(sorted(frames.glob("frame_*.png")) if frames is not None else [])]
+        self.exit_code = code
+
+    def _read_line(self, line, log_file):
+        step = VIDEO_STEP.search(line)
+        if step:
+            # Model loads count tensors with the same bar; only sampling's steps are worth showing
+            if self.progress["label"] == "Drawing the frames":
+                self.progress = {**self.progress, "value": int(step[1]), "max": int(step[2])}
+            return
+
+        self.log.append(line)
+        log_file.write(line + "\n")
+        log_file.flush()
+        for marker, label in VIDEO_STAGES:
+            if marker in line:
+                self.progress = {"label": label, "value": 0, "max": 0}
+                break
+
+    def describe(self, roots):
+        output = roots["output"]
+        return {
+            "running": self.is_running(),
+            "exitCode": self.exit_code,
+            "progress": self.progress,
+            # Relative to the output folder, as /files/output/... serves them
+            "files": [str(path.relative_to(output)) for path in self.files],
+            "log": list(self.log),
+        }
 
 
 class Service:
@@ -113,6 +235,22 @@ class Service:
 
     def describe(self):
         return {"running": self.is_running(), "options": self.options, "log": list(self.log)}
+
+
+def is_setting_up(setup_dir):
+    """Whether a script from the setup folder on the volume is running: a build or a download started by hand
+    (`bash <volume>/frozen/setup/<script>.sh`). The worker keeps the pod on meanwhile, so it doesn't shut
+    down half way for being idle."""
+    marker = f"{setup_dir}/".encode()
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            if marker in (entry / "cmdline").read_bytes():
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def read_ram():
@@ -191,9 +329,12 @@ def main():
     )
     parser.add_argument("--media", type=Path, required=True, help="Holds input/ and output/, as ComfyUI sees them")
     parser.add_argument("--logs", type=Path, required=True)
+    parser.add_argument("--sdcpp", type=Path, help="sd-cli and its libraries, on the pod's disk")
     args = parser.parse_args()
 
     roots = {root: (args.media / root).resolve() for root in ROOTS}
+    # Beside the models on the volume: scripts run by hand to set the pod up (is_setting_up)
+    setup_dir = args.models.parent / "setup"
     for folder in [*roots.values(), args.logs]:
         folder.mkdir(parents=True, exist_ok=True)
 
@@ -203,6 +344,8 @@ def main():
     tts_script = args.app / "tts/server.py"
     caption_script = args.app / "caption/server.py"
     chat_models = args.models / "chat"
+    video_models = args.models / "video"
+    sd_cli = args.sdcpp / "sd-cli" if args.sdcpp else None
 
     def models_roots(kind):
         """The --models-root arguments of a Python service: the copy on the pod's disk first (stage.sh puts
@@ -260,6 +403,67 @@ def main():
             "--port", str(port_of(options)),
         ]
 
+    def video_model(name):
+        """A file in the video folder, by its bare name: the copy on the pod's disk when stage.sh has made it."""
+        if not isinstance(name, str) or Path(name).name != name or not (video_models / name).is_file():
+            raise ValueError(f"The video model {name} isn't on the pod")
+        copy = args.cache / "video" / name
+        return str(copy if copy.is_file() else video_models / name)
+
+    def whole_number(options, key, low, high):
+        value = options.get(key)
+        if not isinstance(value, int) or not low <= value <= high:
+            raise ValueError(f"{key} must be a whole number from {low} to {high}")
+        return value
+
+    def video_command(options):
+        """sd-cli's arguments for one Animate job, and where its video and frames go.
+
+        The output is the job's folder under output/frozen, named by the worker; a start image is a media file
+        the worker sent before (a path under one of the media roots, like /files takes).
+        """
+        if sd_cli is None or not sd_cli.exists():
+            raise ValueError("sd-cli isn't on this pod")
+        job = options.get("job")
+        if not isinstance(job, str) or not re.fullmatch(r"[0-9a-f-]{36}", job):
+            raise ValueError("A job id is needed")
+        prompt = options.get("prompt")
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError("A prompt is needed")
+
+        folder = roots["output"] / "frozen" / job
+        video = folder / "video.mp4"
+        frames = folder / "frames" if options.get("saveFrames") is True else None
+        command = [
+            str(sd_cli), "-M", "vid_gen",
+            "--diffusion-model", video_model(options.get("model")),
+            "--llm", video_model(options.get("textEncoder")),
+            "--vae", video_model(options.get("vae")),
+            "-p", prompt,
+            "--cfg-scale", "1.0",
+            "--steps", str(whole_number(options, "steps", 1, 50)),
+            "-W", str(whole_number(options, "width", 64, 2048)),
+            "-H", str(whole_number(options, "height", 64, 2048)),
+            "--video-frames", str(whole_number(options, "frames", 1, 1000)),
+            "--fps", str(whole_number(options, "fps", 1, 60)),
+            "-s", str(whole_number(options, "seed", 0, 2**48)),
+            "--flash-attn", "on",
+            "--rng", "cpu",
+            "-o", str(video),
+        ]
+        if options.get("audioVae"):
+            command += ["--audio-vae", video_model(options.get("audioVae"))]
+        start_image = options.get("startImage")
+        if start_image is not None:
+            match = re.fullmatch(r"(\w+)/(.+)", start_image) if isinstance(start_image, str) else None
+            image = media_file(match[1], match[2]) if match else None
+            if image is None or not image.is_file():
+                raise ValueError("The start image isn't on the pod")
+            command += ["-i", str(image)]
+        return command, video, frames
+
+    video_run = VideoRun(video_command, args.logs)
+
     services = {
         "voice": Service("voice", voice_command, args.logs),
         "caption": Service("caption", caption_command, args.logs),
@@ -275,6 +479,9 @@ def main():
             "caption": list_folders(args.models / "caption") if is_caption_installed else [],
             "chat": sorted(entry.name for entry in chat_models.iterdir() if entry.is_file())
             if is_chat_installed
+            else [],
+            "video": sorted(entry.name for entry in video_models.iterdir() if entry.is_file())
+            if sd_cli is not None and sd_cli.exists() and video_models.is_dir()
             else [],
         }
 
@@ -317,31 +524,55 @@ def main():
                         "status": "ok",
                         "roots": {root: str(folder) for root, folder in roots.items()},
                         "memory": {"ram": read_ram(), "vram": read_vram()},
+                        "isSettingUp": is_setting_up(setup_dir),
                     },
                 )
             if path == "/models":
                 return self.answer(200, installed_models())
 
+            if path == "/video":
+                return self.answer(200, video_run.describe(roots))
+
             match = re.fullmatch(r"/services/(\w+)", path)
             if match and match[1] in services:
                 return self.answer(200, services[match[1]].describe())
 
-            match = re.fullmatch(r"/files/(\w+)/(.+)", path)
-            if match:
-                file = media_file(match[1], unquote(match[2]))
-                if file is None:
-                    return self.answer(400, {"message": "That path leaves the media folders"})
-                if not file.is_file():
-                    return self.answer(404, {"message": f"Not on the pod: {match[2]}"})
-                self.send_response(200)
-                self.send_header("Content-Type", "application/octet-stream")
-                self.send_header("Content-Length", str(file.stat().st_size))
+            if not self.send_file(path, with_body=True):
+                self.answer(404, {"message": "Not found"})
+
+        def do_HEAD(self):
+            # Whether the pod already has a file, and its size, so the worker can skip sending it again
+            if not self.send_file(self.path.split("?")[0], with_body=False):
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
                 self.end_headers()
+
+        def send_file(self, path, with_body):
+            """Answers a /files route. Returns False for any other path."""
+            match = re.fullmatch(r"/files/(\w+)/(.+)", path)
+            if not match:
+                return False
+
+            file = media_file(match[1], unquote(match[2]))
+            if file is None or not file.is_file():
+                status = 400 if file is None else 404
+                if with_body:
+                    message = "That path leaves the media folders" if file is None else f"Not on the pod: {match[2]}"
+                    self.answer(status, {"message": message})
+                else:
+                    self.send_response(status)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                return True
+
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(file.stat().st_size))
+            self.end_headers()
+            if with_body:
                 with open(file, "rb") as source:
                     shutil.copyfileobj(source, self.wfile)
-                return
-
-            self.answer(404, {"message": "Not found"})
+            return True
 
         def do_PUT(self):
             match = re.fullmatch(r"/files/(\w+)/(.+)", self.path.split("?")[0])
@@ -358,7 +589,23 @@ def main():
             self.answer(200, {"size": len(data)})
 
         def do_POST(self):
-            match = re.fullmatch(r"/services/(\w+)/(start|stop)", self.path.split("?")[0])
+            path = self.path.split("?")[0]
+            if path == "/video/stop":
+                video_run.stop()
+                return self.answer(200, {"status": "stopped"})
+            if path == "/video/start":
+                try:
+                    options = json.loads(self.read_body() or b"{}")
+                    if not isinstance(options, dict):
+                        raise ValueError("The options must be an object")
+                    video_run.start(options)
+                except (ValueError, json.JSONDecodeError) as error:
+                    return self.answer(400, {"message": str(error)})
+                except OSError as error:
+                    return self.answer(500, {"message": f"sd-cli couldn't start: {error}"})
+                return self.answer(200, {"status": "started"})
+
+            match = re.fullmatch(r"/services/(\w+)/(start|stop)", path)
             if not match or match[1] not in services:
                 return self.answer(404, {"message": "Not found"})
 
@@ -380,6 +627,7 @@ def main():
             self.answer(200, {"status": status})
 
     def stop_all(*_):
+        video_run.stop()
         for service in services.values():
             service.stop()
         os._exit(0)

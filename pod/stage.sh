@@ -8,18 +8,19 @@
 #
 # Everything is copied after every start, in the order it is most likely wanted (about 9 minutes in all):
 #
-#   1. ComfyUI's image models (and the LoRAs, VAEs, BiRefNet)   the studio's first job
-#   2. the voice models                                          voice jobs and spoken chat replies
-#   3. the chat models                                           replies, and translating what is spoken
-#   4. the caption models
-#   5. ComfyUI's video models (LTX 2.5 and its Gemma encoder)    the largest, and the least used
+#   1. ComfyUI's image models (and the LoRAs, VAEs, BiRefNet)   image jobs sent to the pod
+#   2. the chat models                                           replies, and translating what is spoken
+#   3. the caption models
+#   4. Animate's models (MiniMax-H3 for sd-cli, about 42 GB)     the largest, and the least used
+#
+# The voice models are not copied: Voice runs on the owner's PC only.
 #
 # A job that comes before its models are copied still runs, from the volume, only slower.
 #
 # Every model is copied under a temporary name and renamed when whole (a rename on the pod's disk is atomic),
 # so nothing ever finds half a copy:
-# - The voice and caption models, folder by folder: the agent starts those services on the copy once every
-#   folder is there, and moves a service that started on the volume onto it once it is idle.
+# - The caption models, folder by folder: the agent starts the service on the copy once every folder is
+#   there, and moves a service that started on the volume onto it once it is idle.
 # - The chat models, file by file: the agent starts llama-server on the copy of its file when there is one.
 #   From the volume a 22 GB model loaded in 79 s on a quiet pod, and in 141 s while the copies ran.
 # - ComfyUI's models, file by file: ComfyUI looks in the copy before the volume (start.sh's
@@ -51,19 +52,14 @@ stage_folder() {
   echo "Copied $copied $kind models in $(($(date +%s) - started)) s"
 }
 
-# ComfyUI's model files, the video ones (LTX, its Gemma encoder) or all the others
+# ComfyUI's model files
 comfy_files() {
-  local want_video=$1
   cd "$MODELS/comfyui"
-  find . -type f \( -name '*.safetensors' -o -name '*.gguf' \) | sed 's|^\./||' | sort |
-    while IFS= read -r file; do
-      if [[ "${file,,}" =~ ltx|gemma ]]; then is_video=1; else is_video=0; fi
-      [ "$is_video" = "$want_video" ] && echo "$file"
-    done
+  find . -type f \( -name '*.safetensors' -o -name '*.gguf' \) | sed 's|^\./||' | sort
 }
 
 stage_comfy() {
-  local want_video=$1 started copied=0 file source target size_mb free_mb
+  local started copied=0 file source target size_mb free_mb
   started=$(date +%s)
 
   while IFS= read -r file; do
@@ -84,9 +80,9 @@ stage_comfy() {
     mv "$target.partial" "$target"
     copied=$((copied + 1))
     echo "Copied comfyui/$file"
-  done < <(comfy_files "$want_video")
+  done < <(comfy_files)
 
-  echo "Copied $copied ComfyUI $([ "$want_video" = 1 ] && echo video || echo image) files in $(($(date +%s) - started)) s"
+  echo "Copied $copied ComfyUI files in $(($(date +%s) - started)) s"
 }
 
 stage_files() {
@@ -106,9 +102,8 @@ stage_files() {
   echo "Copied $copied $kind models in $(($(date +%s) - started)) s"
 }
 
-stage_comfy 0
-stage_folder tts
+stage_comfy
 stage_files chat
 stage_folder caption
-stage_comfy 1
+stage_files video
 echo "Every model is on the pod's disk"

@@ -21,7 +21,7 @@ if (!prompt) {
 const engine = await readEngineStatus()
 const model = listImageModels(engine?.models.image)[0]
 const textEncoder = model
-  ? textEncodersFor(engine?.models.image?.[imageFamily(model)], model)[0]
+  ? textEncodersFor(engine?.models.image?.[imageFamily(model)])[0]
   : undefined
 
 if (!model || !textEncoder) {

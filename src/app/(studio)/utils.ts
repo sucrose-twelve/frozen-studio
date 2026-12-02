@@ -2,6 +2,7 @@ import type { AssetView, JobDetail } from "@/actions/jobs/read"
 import type {
   CaptionValidator,
   ImageValidator,
+  VideoValidator,
   VoiceValidator
 } from "@/actions/jobs/validator.zod"
 import {
@@ -10,10 +11,11 @@ import {
   IMAGE_FAMILY_SAMPLING,
   IMAGE_SAMPLER_LABELS,
   LORA_STRENGTH,
+  PLACE_LABELS,
+  VIDEO_SETTINGS,
   VOICE_CUSTOM,
   VOICE_PRESETS
 } from "@/constants"
-import { imageEngine } from "@/libs/image-model"
 import { formatElapsed } from "@/libs/utils"
 import { voiceLabel } from "@/libs/voice-model"
 
@@ -23,6 +25,7 @@ import { voiceLabel } from "@/libs/voice-model"
  */
 export const IMAGE_FORM_DEFAULTS: ImageValidator = {
   kind: "image",
+  place: "local",
   prompt: "",
   negative: "",
   references: [],
@@ -37,6 +40,22 @@ export const IMAGE_FORM_DEFAULTS: ImageValidator = {
   lora: null,
   loraStrength: LORA_STRENGTH.initial,
   seed: null,
+  shouldRemoveBackground: false
+}
+
+export const VIDEO_FORM_DEFAULTS: VideoValidator = {
+  kind: "video",
+  model: "",
+  prompt: "",
+  references: [],
+  seconds: 5,
+  resolution: 480,
+  aspect: "16:9",
+  isStaticCamera: false,
+  hasSound: true,
+  steps: VIDEO_SETTINGS.steps.initial,
+  seed: null,
+  shouldSaveFrames: false,
   shouldRemoveBackground: false
 }
 
@@ -58,11 +77,26 @@ export const VOICE_FORM_DEFAULTS: VoiceValidator = {
 
 export const CAPTION_FORM_DEFAULTS: CaptionValidator = {
   kind: "caption",
+  place: "local",
   model: "",
   prompt: "",
   references: [],
   mode: "prompts",
   style: "prose"
+}
+
+/**
+ * Why a form can't send to the pod because it knows none of the pod's models yet, or `null` when it can.
+ * A pod that is off is fine, since a job starts it; its models are the ones it had when last on.
+ *
+ * @param what - The models, as the note names them: "image", "caption", "video"
+ */
+export function podModelsNote(engine: Engine.Status, hasModels: boolean, what: string) {
+  if (hasModels) return null
+
+  return engine.pod && engine.pod.state !== "on"
+    ? `The pod's ${what} models show once it has been on. Start the GPU pod from the header.`
+    : `No ${what} model is installed on the pod.`
 }
 
 /**
@@ -85,8 +119,16 @@ export function resultFacts(job: JobDetail, asset: AssetView) {
     // Only a sampler that was picked by hand is worth a chip; "Auto" is the usual case
     if (params.sampler) facts.push(IMAGE_SAMPLER_LABELS[params.sampler])
     if (params.lora) facts.push(`LoRA ${params.lora.strength}`)
-    if (imageEngine(params.textEncoder) === "sdcpp") facts.push("sd.cpp")
+    if (params.place === "pod") facts.push(PLACE_LABELS.pod)
     facts.push(`seed ${params.seed}`)
+  }
+  if (params.kind === "video") {
+    facts.push(
+      `${params.seconds}s · ${params.resolution}p`,
+      `${params.steps} steps`,
+      params.hasSound === false ? "silent" : "with sound",
+      `seed ${params.seed}`
+    )
   }
   if (job.startedAt && job.finishedAt) {
     facts.push(formatElapsed(job.finishedAt - job.startedAt))

@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm"
 import { ENGINE_HEARTBEAT_MS, REDIS_KEYS } from "@/constants"
 import { COMFY, DB, REDIS } from "@/constants/env"
 import { db } from "@/drizzle"
-import { isComfyOnline } from "@/libs/comfy/client"
+import { comfyUrl, isComfyOnline } from "@/libs/comfy/client"
 import { discoverModels, type ComfyModels } from "@/libs/comfy/discover"
 import { logger } from "@/libs/logger"
 import { readEngineStatus, writeEngineStatus } from "@/libs/queue"
@@ -17,6 +17,8 @@ import {
   checkPod,
   describePod,
   isPodMode,
+  isPodSettingUp,
+  isPodTransferring,
   podMemory,
   podModels,
   refreshPodModels,
@@ -24,7 +26,6 @@ import {
   type PodModels
 } from "./pod"
 import { describePodControl, isPodManaged, setPodListener, tendPod } from "./pod-control"
-import { withSdCppModels } from "./sdcpp"
 import { describeServices } from "./service"
 import { findVoiceModels } from "./voice"
 
@@ -43,25 +44,38 @@ const NO_COMFY_MODELS: ComfyModels = { image: null, cutout: null }
 const MODELS_REFRESH_MS = 30_000
 const VRAM_REFRESH_MS = 20_000
 
-type EngineState = {
-  isComfyOnline: boolean
-  isPodOnline: boolean
-  hasRestoredModels: boolean
+/**
+ * One ComfyUI as the last beats saw it: this PC's, or the pod's through the tunnel.
+ */
+type ComfyState = {
+  isOnline: boolean
   models: ComfyModels
-  vramUsers: Engine.VramUser[]
-  runningJobId: string | null
   modelsAt: number
+}
+
+type EngineState = {
+  comfy: Record<Engine.Place, ComfyState>
+  isPodOnline: boolean
+  podModelsAt: number
+  hasRestoredModels: boolean
+  vramUsers: Engine.VramUser[]
+  /**
+   * The job each lane is running. One in the pod's lane keeps the pod from going idle.
+   */
+  running: Record<Engine.Place, string | null>
   vramAt: number
 }
 
 const state: EngineState = {
-  isComfyOnline: false,
+  comfy: {
+    local: { isOnline: false, models: NO_COMFY_MODELS, modelsAt: 0 },
+    pod: { isOnline: false, models: NO_COMFY_MODELS, modelsAt: 0 }
+  },
   isPodOnline: false,
+  podModelsAt: 0,
   hasRestoredModels: false,
-  models: NO_COMFY_MODELS,
   vramUsers: [],
-  runningJobId: null,
-  modelsAt: 0,
+  running: { local: null, pod: null },
   vramAt: 0
 }
 
@@ -84,21 +98,55 @@ export async function isAnotherWorkerRunning() {
 }
 
 /**
- * Everything that can run right now: what ComfyUI has, what stable-diffusion.cpp adds to its image models,
- * and the voice, caption and chat engines, which are installed beside this project and don't need ComfyUI
- * at all.
+ * Everything that can run on one side right now.
+ *
+ * - This PC: what its ComfyUI has, and the voice and caption engines installed beside this project.
+ *   Animate and Chat have none here: they run on the pod only
+ * - The pod: what its ComfyUI has, its caption and chat models, and Animate's on sd-cli (`findVideoModels`).
+ *   Voice runs on this PC only
  */
-function allModels(): Engine.Models {
-  const voice = findVoiceModels()
-  const caption = findCaptionModels()
-  const chat = findChatModels()
+function allModels(place: Engine.Place): Engine.Models {
+  const comfy = state.comfy[place].models
+  const caption = findCaptionModels(place)
 
+  if (place === "pod") {
+    const chat = findChatModels()
+    return {
+      ...comfy,
+      video: findVideoModels(podModels()?.video ?? []),
+      voice: null,
+      caption: caption.length > 0 ? { models: caption } : null,
+      chat: chat.length > 0 ? { models: chat } : null
+    }
+  }
+
+  const voice = findVoiceModels()
   return {
-    ...state.models,
-    image: withSdCppModels(state.models.image),
+    ...comfy,
+    video: null,
     voice: voice.length > 0 ? { models: voice } : null,
     caption: caption.length > 0 ? { models: caption } : null,
-    chat: chat.length > 0 ? { models: chat } : null
+    chat: null
+  }
+}
+
+/**
+ * Animate's models among the files in the pod's `models/video`, by name: Sakura's MiniMax-H3 builds for
+ * sd-cli. The denoisers are the GGUFs that aren't the text encoder; the VAEs are named for video and audio.
+ * `null` until there is at least a denoiser, the text encoder and the video VAE.
+ */
+function findVideoModels(files: string[]): Engine.VideoModels | null {
+  const isTextEncoder = (name: string) => /text.?encoder/i.test(name)
+  const models = files.filter((name) => /\.gguf$/i.test(name) && !isTextEncoder(name))
+  const textEncoder = files.find((name) => /\.gguf$/i.test(name) && isTextEncoder(name))
+  const vae = files.find((name) => /video.?vae/i.test(name))
+  if (models.length === 0 || !textEncoder || !vae) return null
+
+  return {
+    models,
+    textEncoder,
+    vae,
+    audioVae: files.find((name) => /audio.?vae/i.test(name)) ?? null
   }
 }
 
@@ -127,9 +175,18 @@ async function describeAll(): Promise<Engine.Service[]> {
   return [
     {
       name: "ComfyUI",
-      state: state.isComfyOnline ? "online" : "offline",
+      state: state.comfy.local.isOnline ? "online" : "offline",
       address: new URL(COMFY.url).host
     },
+    ...(isPodMode
+      ? [
+          {
+            name: "ComfyUI · Pod",
+            state: state.comfy.pod.isOnline ? ("online" as const) : ("offline" as const),
+            address: new URL(comfyUrl("pod")).host
+          }
+        ]
+      : []),
     {
       name: "Postgres",
       state: isDatabaseUp ? "online" : "offline",
@@ -142,65 +199,92 @@ async function describeAll(): Promise<Engine.Service[]> {
 }
 
 /**
- * Checks ComfyUI and writes the worker's status to Redis. Called on a timer, and directly whenever the
- * running job changes so the browsers hear about it at once.
+ * Checks one ComfyUI, and reads its models again when it has just come up or they are due.
+ */
+async function checkComfy(place: Engine.Place, now: number) {
+  const comfy = state.comfy[place]
+  const wasOnline = comfy.isOnline
+  const isUp = await isComfyOnline(place)
+  // A file crossing the tunnel holds up the check to the pod's ComfyUI behind it, which says nothing about it
+  comfy.isOnline = isUp || (place === "pod" && wasOnline && isPodTransferring())
+
+  const name = place === "pod" ? "The pod's ComfyUI" : "ComfyUI"
+  if (!comfy.isOnline) {
+    // A pod the worker rents is off between sessions, and a job queued then starts it: the forms keep
+    // offering what it had
+    if (place === "local" || !isPodManaged) comfy.models = NO_COMFY_MODELS
+    comfy.modelsAt = 0
+  } else if (!wasOnline || now - comfy.modelsAt > MODELS_REFRESH_MS) {
+    comfy.models = await discoverModels(place).catch(() => comfy.models)
+    comfy.modelsAt = now
+    if (!wasOnline) logger(`${name} is online`)
+  }
+  if (wasOnline && !comfy.isOnline) logger(`${name} went offline`)
+}
+
+/**
+ * Checks this PC's ComfyUI and the pod's engines, and writes the worker's status to Redis. Called on a
+ * timer, and directly whenever the running job changes so the browsers hear about it at once.
  */
 export async function reportEngine() {
   const now = Date.now()
-  const wasOnline = state.isComfyOnline
   const wasPodOnline = state.isPodOnline
-  const [isComfyUp, isPodUp] = await Promise.all([
-    isComfyOnline(),
-    isPodMode ? checkPod() : false
+  const [isPodUp] = await Promise.all([
+    isPodMode ? checkPod() : false,
+    checkComfy("local", now),
+    isPodMode ? checkComfy("pod", now) : undefined
   ])
-  state.isComfyOnline = isComfyUp
   state.isPodOnline = isPodUp
 
-  const isModelCheckDue = now - state.modelsAt > MODELS_REFRESH_MS
-  if (!state.isComfyOnline) {
-    // A pod the worker rents is off between sessions, and a job queued then starts it: the forms keep
-    // offering what it had
-    if (!isPodManaged) state.models = NO_COMFY_MODELS
-    state.modelsAt = 0
-  } else if (!wasOnline || isModelCheckDue) {
-    state.models = await discoverModels().catch(() => state.models)
-    state.modelsAt = now
-    if (!wasOnline) logger("ComfyUI is online")
+  if (
+    state.isPodOnline &&
+    (!wasPodOnline || now - state.podModelsAt > MODELS_REFRESH_MS)
+  ) {
+    await refreshPodModels()
+    state.podModelsAt = now
   }
-  if (wasOnline && !state.isComfyOnline) logger("ComfyUI went offline")
-
-  if (state.isPodOnline && (!wasPodOnline || isModelCheckDue)) await refreshPodModels()
   if (isPodMode && wasPodOnline !== state.isPodOnline) {
     logger(state.isPodOnline ? "The pod is online" : "The pod went offline")
   }
-  if (isPodManaged) await rememberPodModels(state.isComfyOnline && state.isPodOnline)
+  if (isPodManaged) await rememberPodModels(state.comfy.pod.isOnline && state.isPodOnline)
 
-  // The counter is of other programs on this machine's GPU, which the engines on a pod don't share
-  if (!isPodMode && now - state.vramAt > VRAM_REFRESH_MS) {
+  // The counter is of other programs on this PC's GPU
+  if (now - state.vramAt > VRAM_REFRESH_MS) {
     state.vramAt = now
     state.vramUsers = await readVramUsers()
   }
 
-  const [client, services, localMemory] = await Promise.all([
+  const [client, services, memory] = await Promise.all([
     redis(),
     describeAll(),
     readMemory()
   ])
-  // The memory that matters is where the models are
-  const memory = isPodMode ? (podMemory() ?? localMemory) : localMemory
-  const queued = await client.lLen(REDIS_KEYS.queue)
-  const isBusy = state.runningJobId !== null || queued > 0
-  await tendPod(isBusy)
+  const [queuedHere, queuedOnPod] = await Promise.all([
+    client.lLen(REDIS_KEYS.queues.local),
+    client.lLen(REDIS_KEYS.queues.pod)
+  ])
+  // Only the pod's lane keeps it on, and setting it up: a job on this PC lets it go idle
+  const isPodBusy =
+    isPodMode && (state.running.pod !== null || queuedOnPod > 0 || isPodSettingUp())
+  await tendPod(isPodBusy)
 
   await writeEngineStatus({
-    isComfyOnline: state.isComfyOnline,
-    models: allModels(),
+    isComfyOnline: state.comfy.local.isOnline,
+    models: allModels("local"),
     vramUsers: state.vramUsers,
     services,
     memory,
-    pod: describePodControl(isBusy),
-    runningJobId: state.runningJobId,
-    queued,
+    isPodMode,
+    podEngine: isPodMode
+      ? {
+          isComfyOnline: state.comfy.pod.isOnline,
+          models: allModels("pod"),
+          memory: podMemory()
+        }
+      : null,
+    pod: describePodControl(isPodBusy),
+    runningJobIds: Object.values(state.running).filter((id) => id !== null),
+    queued: queuedHere + queuedOnPod,
     updatedAt: now
   })
 }
@@ -219,11 +303,16 @@ async function rememberPodModels(isPodUp: boolean) {
   if (isPodUp) {
     const pod = podModels()
     if (pod) {
-      await client.set(REDIS_KEYS.podModels, JSON.stringify({ comfy: state.models, pod }))
+      await client.set(
+        REDIS_KEYS.podModels,
+        JSON.stringify({ comfy: state.comfy.pod.models, pod })
+      )
     }
   } else if (saved) {
-    const parsed = JSON.parse(saved) as { comfy: ComfyModels; pod: PodModels }
-    if (state.models === NO_COMFY_MODELS) state.models = parsed.comfy
+    const parsed = JSON.parse(saved) as { comfy: Partial<ComfyModels>; pod: PodModels }
+    if (state.comfy.pod.models === NO_COMFY_MODELS) {
+      state.comfy.pod.models = { ...NO_COMFY_MODELS, ...parsed.comfy }
+    }
     restorePodModels(parsed.pod)
   }
 }
@@ -254,26 +343,30 @@ export function startEngineMonitor() {
   return () => clearInterval(timer)
 }
 
-export function setRunningJob(id: string | null) {
-  state.runningJobId = id
+/**
+ * @param lane - The lane that started or finished a job
+ */
+export function setRunningJob(lane: Engine.Place, id: string | null) {
+  state.running[lane] = id
   return reportEngine().catch(() => undefined)
 }
 
 /**
- * The models found on the last check, looked up now if ComfyUI hasn't been reached yet.
+ * The models found on one side on the last check, looked up now if its ComfyUI hasn't been reached yet.
  */
-export async function currentModels() {
-  if (state.modelsAt === 0) await reportEngine()
-  return allModels()
+export async function currentModels(place: Engine.Place) {
+  if (state.comfy[place].modelsAt === 0) await reportEngine()
+  return allModels(place)
 }
 
 /**
- * Resolves once ComfyUI answers, checking every few seconds.
+ * Resolves once a ComfyUI answers, checking every few seconds.
  *
+ * @param place - This PC's ComfyUI, or the pod's
  * @param onWaiting - Called before each wait, to tell the user why nothing is happening
  */
-export async function waitForComfy(onWaiting: () => void) {
-  while (!(await isComfyOnline())) {
+export async function waitForComfy(place: Engine.Place, onWaiting: () => void) {
+  while (!(await isComfyOnline(place))) {
     onWaiting()
     await new Promise((resolve) => setTimeout(resolve, 3_000))
   }
