@@ -21,6 +21,7 @@ import {
   isPodTransferring,
   podMemory,
   podModels,
+  podStaging,
   refreshPodModels,
   restorePodModels,
   type PodModels
@@ -279,7 +280,8 @@ export async function reportEngine() {
       ? {
           isComfyOnline: state.comfy.pod.isOnline,
           models: allModels("pod"),
-          memory: podMemory()
+          memory: podMemory(),
+          staging: podStaging()
         }
       : null,
     pod: describePodControl(isPodBusy),

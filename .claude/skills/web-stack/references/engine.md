@@ -152,11 +152,11 @@ return builder.build()
 - Shared pieces live in `shared.ts`: `outputPrefix`, `loadReference` (flattens
   transparency onto white, which the models need), `removeBackground`.
 
-| File        | Builds                                                                                                                                                                              |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| File        | Builds                                                                                                                                                                                       |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `image.ts`  | `addImage`, on the model's family: Qwen-Image 2.1 (text to image, an edit with references) or MOSS-Image (text to image, an edit with its edit LoRA). Optional LoRA, upscale and cutout copy |
-| `video.ts`  | `buildFrameCutoutGraph`: an Animate job's frames (made by sd-cli, not ComfyUI) cut out on the pod's ComfyUI, saved as role `frame`                                                  |
-| `cutout.ts` | BiRefNet background removal for one image                                                                                                                                           |
+| `video.ts`  | `buildFrameCutoutGraph`: an Animate job's frames (made by sd-cli, not ComfyUI) cut out on the pod's ComfyUI, saved as role `frame`                                                           |
+| `cutout.ts` | BiRefNet background removal for one image                                                                                                                                                    |
 
 Rules that keep them honest:
 
@@ -614,9 +614,17 @@ through Runpod's v2 API (`worker/runpod.ts`) and the `ssh` on the PATH:
   new one anywhere a card is free.
 - **What starts it**: the header's switch (`PodSwitch`, `switchPod` →
   `{ type: "pod", action }` on `frozen:control`), any job that needs it (`needsPod`),
-  which waits as `queued` with "Starting the GPU pod" while it comes up, and the launcher:
-  with `POD_URL` in `.env` it runs the worker with `POD_START_NOW=1`, which rents one at
-  once (`bun run dev` doesn't).
+  which waits as `queued` with "Starting the GPU pod" while it comes up. Nothing rents one
+  when Frozen starts: the launcher used to, and stopped at the owner's request.
+- **The popover lists the pod's models** (`PodModels`): every file or folder `stage.sh`
+  copies, by what it is for, with how far it is copied to the pod's disk (`staging` in the
+  agent's `/health`, `Engine.PodEngine.staging`): ready, a percentage while copying,
+  waiting, or left on the volume when the disk is full.
+- **Scripts reach the pod with LF line ends.** `copyApp` (`worker/pod-control.ts`) copies
+  `APP_FILES` on every start and turns CRLF into LF on the way: a checkout on Windows can
+  hand them over with CRLF, and bash then stops at `stage.sh`'s first line, so no model
+  was copied to the pod's disk (found 2026-12-03). Scripts copied by hand (`cat >`) need
+  LF too.
 - **Setting it up keeps it on.** A build or download run by hand from
   `<volume>/frozen/setup/` (`pod/build-sdcpp.sh`, `pod/download-video.sh`, copied there
   and run with `bash`) shows in the agent's `/health` as `isSettingUp`, and the worker

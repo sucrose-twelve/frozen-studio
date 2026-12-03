@@ -39,6 +39,10 @@ type PodHealth = {
    * Whether a setup script is running there (a build, a download). Older agents leave it out.
    */
   isSettingUp?: boolean
+  /**
+   * How far each model is copied to the pod's disk. Older agents leave it out.
+   */
+  staging?: Engine.PodModelCopy[]
 }
 
 /**
@@ -185,6 +189,13 @@ export function restorePodModels(saved: PodModels) {
  */
 export function isPodSettingUp() {
   return health?.isSettingUp ?? false
+}
+
+/**
+ * How far each model is copied to the pod's disk, as of the last check; empty while it doesn't answer.
+ */
+export function podStaging() {
+  return health?.staging ?? []
 }
 
 /**

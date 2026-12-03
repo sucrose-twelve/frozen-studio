@@ -9,6 +9,8 @@ import { switchPod } from "@/actions/engine/update"
 import { useEngine } from "@/hooks"
 import { cls } from "@/libs/utils"
 
+import { PodModels } from "./pod-models"
+
 const STATE_LABELS: Record<Engine.PodState, string> = {
   off: "Off",
   starting: "Starting",
@@ -35,7 +37,8 @@ function DetailRow({ label, value }: Readonly<{ label: string; value: string }>)
 /**
  * The header's switch for the rented GPU pod the engines run on. Switching it on rents a card (a few
  * minutes); off lets it go, and billing for the GPU ends. A job queued while it is off switches it on, and
- * it switches itself off after a while with nothing to do: the popover says when.
+ * it switches itself off after a while with nothing to do: the popover says when. While it is on, the
+ * popover also lists its models and how far each is copied to the pod's disk (`PodModels`).
  *
  * Shown only while the worker manages a pod (`Engine.Status.pod`).
  */
@@ -96,6 +99,12 @@ export function PodSwitch() {
               />
             ) : null}
           </ul>
+
+          {pod.state === "on" && engine?.podEngine ? (
+            <div className='border-separator mt-3 border-t pt-3'>
+              <PodModels staging={engine.podEngine.staging} />
+            </div>
+          ) : null}
 
           <p className='text-muted mt-3 text-xs'>
             {pod.state === "off"

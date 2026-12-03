@@ -17,8 +17,9 @@
 # died stops what that one left behind first.
 #
 # With a GPU pod (POD_URL in .env) some engines run on the pod and some here: this PC's ComfyUI starts as
-# usual (the tunnel brings the pod's ComfyUI out on another port), the worker rents the pod as it starts,
-# and quitting lets the pod go before the worker is ended, so nothing is left billing.
+# usual (the tunnel brings the pod's ComfyUI out on another port), the pod is rented by the header's
+# switch or the first job that needs it, and quitting lets it go before the worker is ended, so nothing is
+# left billing.
 #
 #   powershell -ExecutionPolicy Bypass -File launcher\Frozen.ps1                    start
 #   powershell -ExecutionPolicy Bypass -File launcher\Frozen.ps1 -Dev               start with the dev server
@@ -421,12 +422,8 @@ if (-not (Test-Url $AppUrl)) {
         Start-App 'start:prod'
     }
 }
-# A second worker refuses to run while one is alive, so starting it is always safe. With a pod it rents
-# one at once, so the engines are up by the time the first job comes
-if ($isPodMode) {
-    $env:POD_START_NOW = '1'
-    $script:notes += 'The GPU pod is starting; it is ready in a few minutes.'
-}
+# A second worker refuses to run while one is alive, so starting it is always safe. A GPU pod is not
+# rented here: the header's switch or the first job that needs one starts it
 $script:started['worker'] = Start-Hidden 'worker' $bun @('run', 'worker') $Root
 $script:workerStartedAt = Get-Date
 Save-State

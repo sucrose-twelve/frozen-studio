@@ -403,11 +403,33 @@ declare namespace Engine {
    *
    * - `models` are what the pod has, kept while it is off (a job queued then starts it)
    * - `memory` is the pod's RAM and VRAM, `null` while it doesn't answer
+   * - `staging` is how far each model is copied to the pod's disk, empty while it doesn't answer
    */
   export type PodEngine = {
     isComfyOnline: boolean
     models: Models
     memory: Memory | null
+    staging: PodModelCopy[]
+  }
+
+  /**
+   * Where `stage.sh` is with copying one model from the global volume to the pod's disk, where it loads
+   * fast:
+   *
+   * - `ready`: whole on the pod's disk
+   * - `copying`: being copied, `copied` of `size` bytes so far
+   * - `waiting`: not yet copied; the copying is still going
+   * - `volume`: the copying ended without it (no room left): it loads from the volume, slowly
+   *
+   * `kind` is its folder under `models/` (`comfyui`, `chat`, `caption`, `video`), `path` its file or
+   * folder in there (a ComfyUI file keeps its subfolder: `vae/flux2-vae.safetensors`).
+   */
+  export type PodModelCopy = {
+    kind: string
+    path: string
+    size: number
+    state: "ready" | "copying" | "waiting" | "volume"
+    copied: number | null
   }
 
   /**

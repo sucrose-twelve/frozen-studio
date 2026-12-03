@@ -301,8 +301,12 @@ async function waitForSsh(rented: Rented) {
  * on stdin, written out by the pod's Python.
  */
 async function copyApp(rented: Rented) {
+  // Linux line ends whatever this PC's checkout has: bash stops at a CRLF script's first line
   const files = Object.fromEntries(
-    APP_FILES.map((file) => [file, fs.readFileSync(path.resolve(file), "utf8")])
+    APP_FILES.map((file) => [
+      file,
+      fs.readFileSync(path.resolve(file), "utf8").replaceAll("\r\n", "\n")
+    ])
   )
   const writer = [
     "import json, pathlib, sys",

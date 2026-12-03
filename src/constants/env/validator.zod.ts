@@ -116,11 +116,6 @@ export const podSchema = z.object({
   diskGb: z.string().transform(Number).default(200),
   idleMinutes: z.string().transform(Number).default(15),
   /**
-   * Rent the pod as soon as the worker starts, rather than with the first job or the header's switch. The
-   * launcher sets it (`POD_START_NOW=1`) for the worker it starts; `bun run dev` leaves it off.
-   */
-  startNow: z.boolean().default(false),
-  /**
    * The private key whose public half (`<key>.pub`) the pod is created with, for the tunnel.
    */
   sshKey: z.string().optional()

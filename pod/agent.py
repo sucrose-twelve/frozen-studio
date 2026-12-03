@@ -4,8 +4,9 @@ When the engines run on a rented GPU machine (a Runpod pod) instead of the owner
 programs or read files there itself. This small HTTP service does it for the worker, through the same SSH
 tunnel that carries the engines' own ports:
 
-    GET  /health                   {status, roots, memory, isSettingUp}: the media folders here, RAM and VRAM,
-                                   and whether a setup script is running
+    GET  /health                   {status, roots, memory, isSettingUp, staging}: the media folders here, RAM
+                                   and VRAM, whether a setup script is running, and how far stage.sh has copied
+                                   each model to the pod's disk
     GET  /models                   what the voice, caption and chat engines can load here
     PUT  /files/<root>/<path>      writes a media file the engines will read (a reference image, a sample)
     GET  /files/<root>/<path>      reads one they wrote (an image, a voice clip)
@@ -30,6 +31,7 @@ import shutil
 import signal
 import subprocess
 import threading
+import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -237,20 +239,113 @@ class Service:
         return {"running": self.is_running(), "options": self.options, "log": list(self.log)}
 
 
-def is_setting_up(setup_dir):
-    """Whether a script from the setup folder on the volume is running: a build or a download started by hand
-    (`bash <volume>/frozen/setup/<script>.sh`). The worker keeps the pod on meanwhile, so it doesn't shut
-    down half way for being idle."""
-    marker = f"{setup_dir}/".encode()
+# The model folders stage.sh copies, by what they are for: a file in comfyui/background_removal is Cutout's
+STAGED_KINDS = ("comfyui", "chat", "caption", "video")
+
+# How often the list of models on the volume is read again: listing it is slow, and it changes rarely
+VOLUME_LIST_SECONDS = 300
+
+
+def is_process_running(marker):
+    """Whether a process with `marker` in its command line is running."""
+    needle = marker.encode()
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
             continue
         try:
-            if marker in (entry / "cmdline").read_bytes():
+            if needle in (entry / "cmdline").read_bytes():
                 return True
         except OSError:
             continue
     return False
+
+
+class Staging:
+    """How far stage.sh has copied each model from the volume to the pod's disk, for the header's pod popover.
+
+    The volume is listed in the background every few minutes (slow, and rarely changes); the copies on the
+    pod's disk are looked at on every ask (cheap). Each model is:
+
+    - `ready`: whole on the pod's disk, so it loads fast
+    - `copying`: being copied now, `copied` bytes so far
+    - `waiting`: stage.sh is running and will get to it
+    - `volume`: stage.sh has finished without copying it (no room on the disk): it loads from the volume
+    """
+
+    def __init__(self, models, cache):
+        self.models = models
+        self.cache = cache
+        self.volume = []
+        threading.Thread(target=self._list_volume, daemon=True).start()
+
+    def _list_volume(self):
+        while True:
+            found = []
+            for kind in STAGED_KINDS:
+                folder = self.models / kind
+                if not folder.is_dir():
+                    continue
+                if kind == "caption":
+                    for model in sorted(entry for entry in folder.iterdir() if entry.is_dir()):
+                        size = sum(path.stat().st_size for path in model.rglob("*") if path.is_file())
+                        found.append({"kind": kind, "path": model.name, "size": size, "isFolder": True})
+                    continue
+                pattern = "**/*" if kind == "comfyui" else "*"
+                for path in sorted(folder.glob(pattern)):
+                    if path.is_file() and path.suffix in (".safetensors", ".gguf"):
+                        relative = path.relative_to(folder).as_posix()
+                        found.append({"kind": kind, "path": relative, "size": path.stat().st_size, "isFolder": False})
+            self.volume = found
+            time.sleep(VOLUME_LIST_SECONDS)
+
+    def snapshot(self):
+        is_staging = is_process_running("pod/stage.sh")
+        items = []
+        for model in self.volume:
+            copy = self.cache / model["kind"] / model["path"]
+            if model["isFolder"]:
+                partial = copy.parent / f".{copy.name}.partial"
+                is_ready = copy.is_dir()
+                copied = folder_size(partial) if partial.is_dir() else None
+            else:
+                partial = copy.with_name(copy.name + ".partial")
+                is_ready = copy.is_file() and copy.stat().st_size == model["size"]
+                copied = partial.stat().st_size if partial.is_file() else None
+
+            if is_ready:
+                state = "ready"
+            elif copied is not None and is_staging:
+                state = "copying"
+            else:
+                state = "waiting" if is_staging else "volume"
+            items.append(
+                {
+                    "kind": model["kind"],
+                    "path": model["path"],
+                    "size": model["size"],
+                    "state": state,
+                    "copied": copied if state == "copying" else None,
+                }
+            )
+        return items
+
+
+def folder_size(folder):
+    total = 0
+    for path in folder.rglob("*"):
+        try:
+            if path.is_file():
+                total += path.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def is_setting_up(setup_dir):
+    """Whether a script from the setup folder on the volume is running: a build or a download started by hand
+    (`bash <volume>/frozen/setup/<script>.sh`). The worker keeps the pod on meanwhile, so it doesn't shut
+    down half way for being idle."""
+    return is_process_running(f"{setup_dir}/")
 
 
 def read_ram():
@@ -335,6 +430,7 @@ def main():
     roots = {root: (args.media / root).resolve() for root in ROOTS}
     # Beside the models on the volume: scripts run by hand to set the pod up (is_setting_up)
     setup_dir = args.models.parent / "setup"
+    staging = Staging(args.models, args.cache)
     for folder in [*roots.values(), args.logs]:
         folder.mkdir(parents=True, exist_ok=True)
 
@@ -525,6 +621,7 @@ def main():
                         "roots": {root: str(folder) for root, folder in roots.items()},
                         "memory": {"ram": read_ram(), "vram": read_vram()},
                         "isSettingUp": is_setting_up(setup_dir),
+                        "staging": staging.snapshot(),
                     },
                 )
             if path == "/models":

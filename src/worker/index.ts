@@ -1,7 +1,6 @@
 import { asc, eq } from "drizzle-orm"
 
 import { REDIS_KEYS } from "@/constants"
-import { POD } from "@/constants/env"
 import { db, schema } from "@/drizzle"
 import type { Job } from "@/drizzle/types"
 import { gpusOf, laneOf, needsPod, placeOf } from "@/libs/lane"
@@ -250,11 +249,9 @@ export async function startWorker() {
 
   connectComfySockets()
   const stopMonitor = startEngineMonitor()
-  // In the background: jobs wait for it through startPod if it is still connecting. Started by the
-  // launcher, the worker also rents one at once when none was left running
-  void resumePod()
-    .then(() => (POD.startNow && isPodManaged ? startPod() : undefined))
-    .catch((error: Error) => logger(`Pod: ${error.message}`))
+  // In the background: jobs wait for it through startPod if it is still connecting. A pod is rented
+  // only by the header's switch or a job that needs one
+  void resumePod().catch((error: Error) => logger(`Pod: ${error.message}`))
 
   const controlClient = await redisDedicated()
   await controlClient.subscribe(REDIS_KEYS.control, (message) => {
