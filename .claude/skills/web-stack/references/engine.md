@@ -560,21 +560,32 @@ file stay on the PC; the pod runs a ComfyUI, the caption service and llama-serve
   storage, no page cache) copies a file at about 350 MB/s, but a model load's many small
   reads crawl: VoxCPM2 took 110 to 351 s, ComfyUI read an 18 GB text encoder at 40 MB/s
   (over 5 minutes; `--disable-mmap` didn't help), and the 22 GB chat model took 79 to 141
-  s. `pod/stage.sh` copies everything to the pod's disk in the background after every
-  start, in the order it is most likely wanted: ComfyUI's image files, the voice models,
-  the chat models, the caption models, then Animate's MiniMax-H3 files (`models/video`);
-  about 9 minutes on an L40S. Each model is copied under a temporary name and renamed into
-  place when whole, so whatever finds it in the copy finds it whole, and each engine looks
-  there first: ComfyUI through `extra_model_paths.yaml` (written by `start.sh`, the copy
-  listed first), the voice and caption services through a second `--models-root` (the
-  agent passes the copy, then the volume, and the service takes the first that has the
-  folder, at every load), llama-server through the agent picking the copy of its file. A
-  service started before its copy was there moves onto it at its next load, without a
-  restart. A job that comes first still runs, from the volume, only slower. From the copy:
-  the first MOSS-Image job took 36 s, llama-server loaded in about 9 s and VoxCPM2 in 34 s
-  (a spoken chat reply: 80 s, against 523 s from the volume). Copying only what a job asks
-  for, when it asks, would make that job wait for the copy instead; the whole set costs
-  nothing but disk while the pod runs, so `POD_DISK_GB` is 200.
+  s. Two copiers put the models on the pod's disk, each under a temporary name renamed
+  into place when whole, so whatever finds a model in the copy finds it whole:
+  - `pod/stage.sh` copies **ComfyUI's** files (Image's models, LoRAs, VAEs, upscaler, and
+    Cutout's BiRefNet) in the background after every start. ComfyUI reads its files
+    itself, through `extra_model_paths.yaml` (written by `start.sh`, the copy listed
+    first), so they can't wait for a job; an image job that comes first runs from the
+    volume, only slower.
+  - The agent (`ModelCopies` in `pod/agent.py`) copies the **chat, caption and Animate**
+    models when a job first needs them, at the owner's request (2026-12-03): they are used
+    far less, and copying them all made every start copy about 9 minutes' worth. A service
+    start (`POST /services/<name>/start`) answers at once and starts the process once its
+    models are copied (chat: the one file; caption: every caption folder);
+    `GET /services/<name>` says `copying` meanwhile, and the worker's start
+    (`isPodServiceCopying`) keeps waiting, its time limit counting from the copy's end. An
+    Animate run copies its files first too, as progress "Copying the models to the pod's
+    disk". Copying first is quicker even the first time (a copy runs at the volume's 350
+    MB/s; the 22 GB chat model loaded from the volume in 79 to 141 s), and a model that
+    doesn't fit (10 GB stays free) loads from the volume. Voice models are never copied:
+    Voice runs on the PC.
+
+  Each engine looks in the copy first: the caption service through a second
+  `--models-root` (the agent passes the copy, then the volume), llama-server and sd-cli
+  through the agent picking the copy of their files. From the copy: the first MOSS-Image
+  job took 36 s, llama-server loaded in about 9 s and VoxCPM2 in 34 s (a spoken chat
+  reply: 80 s, against 523 s from the volume). `POD_DISK_GB` is 200, room for every model.
+
 - **Versions match the PC's** (pinned in `setup.sh`), so a job does the same on both.
 - **Animate runs on sd-cli, not ComfyUI** (`worker/video.ts`): Sakura's MiniMax-H3 GGUFs
   in `<volume>/frozen/models/video` (`pod/download-video.sh`), sd-cli built by
@@ -616,10 +627,11 @@ through Runpod's v2 API (`worker/runpod.ts`) and the `ssh` on the PATH:
   `{ type: "pod", action }` on `frozen:control`), any job that needs it (`needsPod`),
   which waits as `queued` with "Starting the GPU pod" while it comes up. Nothing rents one
   when Frozen starts: the launcher used to, and stopped at the owner's request.
-- **The popover lists the pod's models** (`PodModels`): every file or folder `stage.sh`
-  copies, by what it is for, with how far it is copied to the pod's disk (`staging` in the
+- **The popover lists the pod's models** (`PodModels`): every model file or folder on the
+  volume, by what it is for, with how far it is copied to the pod's disk (`staging` in the
   agent's `/health`, `Engine.PodEngine.staging`): ready, a percentage while copying,
-  waiting, or left on the volume when the disk is full.
+  waiting (ComfyUI's, while `stage.sh` runs), or on the volume (not needed yet, or no
+  room).
 - **Scripts reach the pod with LF line ends.** `copyApp` (`worker/pod-control.ts`) copies
   `APP_FILES` on every start and turns CRLF into LF on the way: a checkout on Windows can
   hand them over with CRLF, and bash then stops at `stage.sh`'s first line, so no model

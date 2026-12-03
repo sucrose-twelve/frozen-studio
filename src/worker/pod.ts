@@ -403,6 +403,23 @@ export async function stopPodVideo() {
 }
 
 /**
+ * Whether the pod's agent is still copying a service's models to the pod's disk before it starts it: the
+ * chat and caption models are copied the first time a job needs them, which takes a minute or two. A start
+ * waits for that, and its own time limit counts from when the copy ends.
+ */
+export async function isPodServiceCopying(name: PodServiceName) {
+  try {
+    const response = await fetch(podUrl(`/services/${name}`), {
+      signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS)
+    })
+    const answer = (await response.json()) as { copying?: boolean }
+    return answer.copying === true
+  } catch {
+    return false
+  }
+}
+
+/**
  * The last lines a service on the pod printed, to explain a start that failed.
  */
 export async function readPodServiceLog(name: PodServiceName) {

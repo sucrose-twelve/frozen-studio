@@ -6,25 +6,16 @@
 # encoder at about 40 MB/s (over 5 minutes, with or without mmap). From the pod's disk the same loads take
 # seconds.
 #
-# Everything is copied after every start, in the order it is most likely wanted (about 9 minutes in all):
+# After every start it copies ComfyUI's models (the image models, their LoRAs, VAEs and upscaler, and
+# BiRefNet): image jobs are what the pod runs most, and ComfyUI reads its files itself, so they can't be
+# copied when a job asks. The chat, caption and Animate models are copied by the agent when a job first needs
+# them (agent.py, ModelCopies); voice models are not copied at all: Voice runs on the owner's PC only.
 #
-#   1. ComfyUI's image models (and the LoRAs, VAEs, BiRefNet)   image jobs sent to the pod
-#   2. the chat models                                           replies, and translating what is spoken
-#   3. the caption models
-#   4. Animate's models (MiniMax-H3 for sd-cli, about 42 GB)     the largest, and the least used
+# An image job that comes before its models are copied still runs, from the volume, only slower.
 #
-# The voice models are not copied: Voice runs on the owner's PC only.
-#
-# A job that comes before its models are copied still runs, from the volume, only slower.
-#
-# Every model is copied under a temporary name and renamed when whole (a rename on the pod's disk is atomic),
-# so nothing ever finds half a copy:
-# - The caption models, folder by folder: the agent starts the service on the copy once every folder is
-#   there, and moves a service that started on the volume onto it once it is idle.
-# - The chat models, file by file: the agent starts llama-server on the copy of its file when there is one.
-#   From the volume a 22 GB model loaded in 79 s on a quiet pod, and in 141 s while the copies ran.
-# - ComfyUI's models, file by file: ComfyUI looks in the copy before the volume (start.sh's
-#   extra_model_paths.yaml), so it takes each file as soon as it is there.
+# Every file is copied under a temporary name and renamed when whole (a rename on the pod's disk is atomic),
+# so nothing ever finds half a copy: ComfyUI looks in the copy before the volume (start.sh's
+# extra_model_paths.yaml), so it takes each file as soon as it is there.
 #
 # start.sh runs this in the background on every start; what is already copied is kept.
 
@@ -32,25 +23,6 @@ set -euo pipefail
 
 MODELS=${FROZEN_MODELS:-/workspace_global/frozen/models}
 CACHE=${FROZEN_CACHE:-/opt/frozen-cache}
-
-# A service's model folders (tts or caption), one model at a time: each is copied under a temporary name and
-# renamed when whole, so a model put on the volume later is copied on the next run too
-stage_folder() {
-  local kind=$1 started copied=0 model
-  [ -d "$MODELS/$kind" ] || return
-  started=$(date +%s)
-  mkdir -p "$CACHE/$kind"
-
-  for model in "$MODELS/$kind"/*/; do
-    model=$(basename "$model")
-    [ -d "$CACHE/$kind/$model" ] && continue
-    rm -rf "${CACHE:?}/$kind/.$model.partial"
-    cp -r "$MODELS/$kind/$model" "$CACHE/$kind/.$model.partial"
-    mv "$CACHE/$kind/.$model.partial" "$CACHE/$kind/$model"
-    copied=$((copied + 1))
-  done
-  echo "Copied $copied $kind models in $(($(date +%s) - started)) s"
-}
 
 # ComfyUI's model files
 comfy_files() {
@@ -85,25 +57,5 @@ stage_comfy() {
   echo "Copied $copied ComfyUI files in $(($(date +%s) - started)) s"
 }
 
-stage_files() {
-  local kind=$1 started copied=0 source target
-  [ -d "$MODELS/$kind" ] || return
-  started=$(date +%s)
-  mkdir -p "$CACHE/$kind"
-
-  for source in "$MODELS/$kind"/*; do
-    [ -f "$source" ] || continue
-    target="$CACHE/$kind/$(basename "$source")"
-    [ -f "$target" ] && [ "$(stat -c %s "$target")" = "$(stat -c %s "$source")" ] && continue
-    cp "$source" "$target.partial"
-    mv "$target.partial" "$target"
-    copied=$((copied + 1))
-  done
-  echo "Copied $copied $kind models in $(($(date +%s) - started)) s"
-}
-
 stage_comfy
-stage_files chat
-stage_folder caption
-stage_files video
-echo "Every model is on the pod's disk"
+echo "Every ComfyUI model is on the pod's disk"

@@ -7,6 +7,7 @@ import { logger } from "@/libs/logger"
 
 import {
   isPodMode,
+  isPodServiceCopying,
   podModels,
   podTunnelPort,
   readPodServiceLog,
@@ -246,12 +247,14 @@ async function start(model: string, onLoading: () => void) {
 async function startOnPod(model: string) {
   await startPodService("chat", { model, context: CHAT.context, port: CHAT.port })
 
-  const deadline = Date.now() + LOAD_TIMEOUT_MS
+  let deadline = Date.now() + LOAD_TIMEOUT_MS
   while (Date.now() < deadline) {
     if ((await readHealth()) === "ok") {
       logger(`The chat engine started on the pod with ${model}`)
       return
     }
+    // The model's first use copies it to the pod's disk before the load starts
+    if (await isPodServiceCopying("chat")) deadline = Date.now() + LOAD_TIMEOUT_MS
     await delay(500)
   }
 

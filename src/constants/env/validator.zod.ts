@@ -110,8 +110,9 @@ export const podSchema = z.object({
    */
   minCudaVersion: z.string().default("13.2"),
   /**
-   * The pod's own disk: the unpacked runtime (21 GB), the copies of the models (stage.sh: about 120 GB,
-   * since loading from the volume crawls) and the media of the session. It costs only while the pod runs.
+   * The pod's own disk: the unpacked runtime (21 GB), the copies of the models (all of them come to about
+   * 120 GB, since loading from the volume crawls) and the media of the session. It costs only while the pod
+   * runs.
    */
   diskGb: z.string().transform(Number).default(200),
   idleMinutes: z.string().transform(Number).default(15),

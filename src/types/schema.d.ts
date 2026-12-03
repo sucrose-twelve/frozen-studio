@@ -413,13 +413,14 @@ declare namespace Engine {
   }
 
   /**
-   * Where `stage.sh` is with copying one model from the global volume to the pod's disk, where it loads
-   * fast:
+   * How far one model is copied from the global volume to the pod's disk, where it loads fast. ComfyUI's
+   * are copied by `stage.sh` after every start; the chat, caption and Animate models by the agent when a
+   * job first needs them.
    *
    * - `ready`: whole on the pod's disk
    * - `copying`: being copied, `copied` of `size` bytes so far
-   * - `waiting`: not yet copied; the copying is still going
-   * - `volume`: the copying ended without it (no room left): it loads from the volume, slowly
+   * - `waiting`: one of ComfyUI's, not yet copied; the copying is still going
+   * - `volume`: not on the pod's disk: no job has needed it yet, or there was no room for it
    *
    * `kind` is its folder under `models/` (`comfyui`, `chat`, `caption`, `video`), `path` its file or
    * folder in there (a ComfyUI file keeps its subfolder: `vae/flux2-vae.safetensors`).

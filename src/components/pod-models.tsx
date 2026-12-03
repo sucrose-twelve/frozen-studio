@@ -86,8 +86,10 @@ function CopyState({ copy }: Readonly<{ copy: Engine.PodModelCopy }>) {
 
 /**
  * The pod's models in its header popover, by what they are for, each with how far it is copied from the
- * global volume to the pod's own disk (`stage.sh`, after every start): a model there loads in seconds,
- * one still on the volume takes minutes. A model still being copied can be used already, only slowly.
+ * global volume to the pod's own disk: a model there loads in seconds, one still on the volume takes
+ * minutes. ComfyUI's (Image, Cutout) are copied after every start (`stage.sh`), and can be used while
+ * they copy, only slowly; the chat, caption and Animate models are copied when a job first needs them, and
+ * that job waits for the copy.
  */
 export function PodModels({ staging }: Readonly<{ staging: Engine.PodModelCopy[] }>) {
   const groups = useMemo(() => {

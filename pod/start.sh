@@ -97,7 +97,8 @@ if ! is_answering "$AGENT_PORT" /health; then
     </dev/null >>"$LOGS/agent.log" 2>&1 &
 fi
 
-# The models, copied to the pod's own disk in the background (stage.sh)
+# ComfyUI's models, copied to the pod's own disk in the background (stage.sh). The agent copies the others
+# when a job first needs them.
 if ! pgrep -f "^bash $APP/pod/stage.sh" >/dev/null; then
   FROZEN_MODELS="$MODELS" FROZEN_CACHE="$CACHE" nohup bash "$APP/pod/stage.sh" \
     </dev/null >>"$LOGS/stage.log" 2>&1 &

@@ -6,6 +6,7 @@ import { freeComfyMemory, isComfyOnline } from "@/libs/comfy/client"
 import { logger } from "@/libs/logger"
 
 import {
+  isPodServiceCopying,
   podModels,
   podTunnelPort,
   readPodServiceLog,
@@ -220,12 +221,14 @@ export function createPythonService(options: ServiceOptions): PythonService {
       port: options.port
     })
 
-    const deadline = Date.now() + START_TIMEOUT_MS
+    let deadline = Date.now() + START_TIMEOUT_MS
     while (Date.now() < deadline) {
       if (await readHealth()) {
         logger(`The ${options.name} engine started on the pod`)
         return
       }
+      // The models' first use copies them to the pod's disk before the service starts
+      if (await isPodServiceCopying(podName)) deadline = Date.now() + START_TIMEOUT_MS
       await delay(500)
     }
 

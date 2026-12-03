@@ -5,14 +5,15 @@ programs or read files there itself. This small HTTP service does it for the wor
 tunnel that carries the engines' own ports:
 
     GET  /health                   {status, roots, memory, isSettingUp, staging}: the media folders here, RAM
-                                   and VRAM, whether a setup script is running, and how far stage.sh has copied
-                                   each model to the pod's disk
+                                   and VRAM, whether a setup script is running, and how far each model is
+                                   copied to the pod's disk
     GET  /models                   what the voice, caption and chat engines can load here
     PUT  /files/<root>/<path>      writes a media file the engines will read (a reference image, a sample)
     GET  /files/<root>/<path>      reads one they wrote (an image, a voice clip)
-    POST /services/<name>/start    starts voice, caption or chat, or restarts it with other options
+    POST /services/<name>/start    starts voice, caption or chat, or restarts it with other options; it copies
+                                   their models to the pod's disk first when they aren't there yet
     POST /services/<name>/stop     stops it, which frees its VRAM
-    GET  /services/<name>          {running, options, log}: the last lines it printed
+    GET  /services/<name>          {running, copying, options, log}: the last lines it printed
     POST /video/start              runs one Animate job on sd-cli (MiniMax-H3): a video, and its frames if asked
     POST /video/stop               stops it
     GET  /video                    {running, exitCode, progress, files, log}: how the last one is doing
@@ -59,18 +60,97 @@ VIDEO_STAGES = (
 # A step counter in sd-cli's output: "|=====>   | 3/8 - 10.53it/s"
 VIDEO_STEP = re.compile(r"\|\s*(\d+)/(\d+)\s+-\s+[\d.]+it/s")
 
+# The room a copy to the pod's disk leaves free, for the session's media (stage.sh keeps the same)
+COPY_RESERVE_BYTES = 10 * 1024**3
+
+
+class ModelCopies:
+    """Copies a model from the volume to the pod's disk the first time a job needs it.
+
+    stage.sh copies only ComfyUI's models after every start: the image models are what the pod runs most. The
+    chat, caption and Animate models are used far less, so each is copied here when a service or an Animate
+    job first asks for it, and the job waits for the copy. That costs it little: the volume copies a file at
+    about 350 MB/s, where a load straight from it crawls (a 22 GB chat model took 79 to 141 s), and from the
+    copy the model loads in seconds, then and at every later load.
+
+    Each model is copied under a temporary name and renamed when whole, as stage.sh does, so whatever finds it
+    in the copy finds it whole, and Staging can tell how far it is. A model two callers want at once is
+    copied once. One that doesn't fit on the disk stays on the volume, and loads from there.
+    """
+
+    def __init__(self, models, cache):
+        self.models = models
+        self.cache = cache
+        self.lock = threading.Lock()
+        self.model_locks = {}
+        self.active = set()
+
+    def is_copied(self, kind, name):
+        source = self.models / kind / name
+        copy = self.cache / kind / name
+        if source.is_dir():
+            return copy.is_dir()
+        return copy.is_file() and source.is_file() and copy.stat().st_size == source.stat().st_size
+
+    def is_copying(self, kind, name):
+        return (kind, name) in self.active
+
+    def copy(self, kind, name):
+        """Copies a model file or folder (`name` in the volume's `kind` folder) unless it is there already.
+
+        Blocks until it is done. Raises OSError when the copy fails; the model then loads from the volume.
+        """
+        with self.lock:
+            model_lock = self.model_locks.setdefault((kind, name), threading.Lock())
+        with model_lock:
+            if self.is_copied(kind, name):
+                return
+
+            source = self.models / kind / name
+            copy = self.cache / kind / name
+            is_folder = source.is_dir()
+            size = folder_size(source) if is_folder else source.stat().st_size
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            if shutil.disk_usage(copy.parent).free - size < COPY_RESERVE_BYTES:
+                print(f"Not enough disk for {kind}/{name} ({size // 1024**2} MB); it stays on the volume", flush=True)
+                return
+
+            started = time.monotonic()
+            self.active.add((kind, name))
+            try:
+                # The names Staging looks for while a copy is under way
+                if is_folder:
+                    partial = copy.parent / f".{copy.name}.partial"
+                    shutil.rmtree(partial, ignore_errors=True)
+                    shutil.copytree(source, partial)
+                else:
+                    partial = copy.with_name(copy.name + ".partial")
+                    shutil.copyfile(source, partial)
+                partial.replace(copy)
+            finally:
+                self.active.discard((kind, name))
+            print(f"Copied {kind}/{name} in {time.monotonic() - started:.0f} s", flush=True)
+
 
 class VideoRun:
     """One Animate job on sd-cli at a time: started on request, watched through /video, stopped on request.
 
     sd-cli loads its models for every run and holds nothing between runs, so there is no service to keep up.
     It writes an MP4 with sound (through FFmpeg); the frames, when asked for, are cut from it afterwards.
+
+    A run whose models aren't on the pod's disk yet copies them there first (ModelCopies), in the background:
+    the run counts as running meanwhile, and its progress says so.
     """
 
-    def __init__(self, build_command, log_dir):
+    def __init__(self, build_command, models_of, copies, log_dir):
         self.build_command = build_command
+        self.models_of = models_of
+        self.copies = copies
         self.log_path = log_dir / "video.log"
         self.process = None
+        self.is_copying = False
+        # Moves on with every start and stop, so a copy that ends after either doesn't start sd-cli
+        self.generation = 0
         self.exit_code = None
         self.progress = {"label": "Starting", "value": 0, "max": 0}
         self.files = []
@@ -78,7 +158,7 @@ class VideoRun:
         self.lock = threading.Lock()
 
     def is_running(self):
-        return self.process is not None and self.process.poll() is None
+        return self.is_copying or (self.process is not None and self.process.poll() is None)
 
     def start(self, options):
         """Raises ValueError when the options are refused (a model that isn't here, a path outside the media)."""
@@ -86,23 +166,66 @@ class VideoRun:
             if self.is_running():
                 raise ValueError("A video is already being made")
 
-            command, video, frames = self.build_command(options)
-            video.parent.mkdir(parents=True, exist_ok=True)
+            # Refused now, not after the copy
+            self.build_command(options)
+            self.generation += 1
             self.exit_code = None
-            self.progress = {"label": "Starting", "value": 0, "max": 0}
             self.files = []
             self.log.clear()
-            self.process = subprocess.Popen(
-                command,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
-            threading.Thread(target=self._watch, args=(self.process, video, frames), daemon=True).start()
+            missing = [("video", name) for name in self.models_of(options) if not self.copies.is_copied("video", name)]
+            if not missing:
+                self._launch_locked(options)
+                return
+
+            self.is_copying = True
+            self.progress = {"label": "Copying the models to the pod's disk", "value": 0, "max": len(missing)}
+            threading.Thread(
+                target=self._copy_then_launch, args=(self.generation, options, missing), daemon=True
+            ).start()
+
+    def _copy_then_launch(self, generation, options, missing):
+        for index, (kind, name) in enumerate(missing):
+            with self.lock:
+                if generation != self.generation:
+                    return
+                self.progress = {"label": "Copying the models to the pod's disk", "value": index, "max": len(missing)}
+            try:
+                self.copies.copy(kind, name)
+            except OSError as error:
+                self.log.append(f"Couldn't copy {kind}/{name}, so it loads from the volume: {error}")
+
+        with self.lock:
+            if generation != self.generation:
+                return
+            self.is_copying = False
+            try:
+                self._launch_locked(options)
+            except (OSError, ValueError) as error:
+                self.log.append(f"sd-cli couldn't start: {error}")
+                self.exit_code = -1
+
+    def _launch_locked(self, options):
+        # Built again: it names the copies the models now have
+        command, video, frames = self.build_command(options)
+        video.parent.mkdir(parents=True, exist_ok=True)
+        self.progress = {"label": "Starting", "value": 0, "max": 0}
+        self.process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        threading.Thread(target=self._watch, args=(self.process, video, frames), daemon=True).start()
 
     def stop(self):
         with self.lock:
+            if self.is_copying:
+                # The copy left half done is finished by the next run that wants it
+                self.generation += 1
+                self.is_copying = False
+                self.exit_code = -signal.SIGKILL
+                return
             process = self.process
             if process is None or process.poll() is not None:
                 return
@@ -165,14 +288,24 @@ class VideoRun:
 
 
 class Service:
-    """One engine process the agent owns: started on request, restarted when the options change."""
+    """One engine process the agent owns: started on request, restarted when the options change.
 
-    def __init__(self, name, build_command, log_dir):
+    The models it will load (`models_of`) are copied to the pod's disk first when they aren't there yet
+    (ModelCopies). That runs in the background and the process starts when it is done, so a start answers at
+    once; `copying` in `describe` tells the worker to keep waiting.
+    """
+
+    def __init__(self, name, build_command, log_dir, copies, models_of=lambda options: []):
         self.name = name
         self.build_command = build_command
+        self.copies = copies
+        self.models_of = models_of
         self.log_path = log_dir / f"{name}.log"
         self.process = None
         self.options = None
+        self.is_copying = False
+        # Moves on with every start and stop, so a copy that ends after either doesn't start the process
+        self.generation = 0
         self.log = deque(maxlen=LOG_LINES)
         self.lock = threading.Lock()
 
@@ -180,30 +313,62 @@ class Service:
         return self.process is not None and self.process.poll() is None
 
     def start(self, options):
-        """Starts the service with `options`, unless it already runs with exactly those.
+        """Starts the service with `options`, unless it already runs, or is getting ready to, with exactly those.
 
         Raises ValueError when the options are refused (an unknown model, say).
         """
         with self.lock:
-            if self.is_running() and self.options == options:
+            if self.options == options and (self.is_copying or self.is_running()):
                 return "running"
 
-            command = self.build_command(options)
+            # Refused now, not after the copy
+            self.build_command(options)
             self._stop_locked()
             self.log.clear()
-            log_file = open(self.log_path, "a", encoding="utf-8")
-            self.process = subprocess.Popen(
-                command,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                env={**os.environ, "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"},
-                # Its own process group, so stopping it takes whatever it started too
-                start_new_session=True,
-            )
             self.options = options
-            threading.Thread(target=self._read_output, args=(self.process, log_file), daemon=True).start()
-            return "started"
+            missing = [model for model in self.models_of(options) if not self.copies.is_copied(*model)]
+            if not missing:
+                self._launch_locked()
+                return "started"
+
+            self.is_copying = True
+            threading.Thread(target=self._copy_then_launch, args=(self.generation, missing), daemon=True).start()
+            return "copying"
+
+    def _copy_then_launch(self, generation, missing):
+        for kind, name in missing:
+            if generation != self.generation:
+                return
+            self.log.append(f"Copying {kind}/{name} to the pod's disk")
+            try:
+                self.copies.copy(kind, name)
+            except OSError as error:
+                self.log.append(f"Couldn't copy {kind}/{name}, so it loads from the volume: {error}")
+
+        with self.lock:
+            if generation != self.generation:
+                return
+            self.is_copying = False
+            try:
+                self._launch_locked()
+            except (OSError, ValueError) as error:
+                self.options = None
+                self.log.append(f"The {self.name} engine couldn't start: {error}")
+
+    def _launch_locked(self):
+        # Built again after a copy: it names the copy the model now has
+        command = self.build_command(self.options)
+        log_file = open(self.log_path, "a", encoding="utf-8")
+        self.process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env={**os.environ, "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"},
+            # Its own process group, so stopping it takes whatever it started too
+            start_new_session=True,
+        )
+        threading.Thread(target=self._read_output, args=(self.process, log_file), daemon=True).start()
 
     def stop(self):
         with self.lock:
@@ -213,6 +378,8 @@ class Service:
         process = self.process
         self.process = None
         self.options = None
+        self.is_copying = False
+        self.generation += 1
         if process is None or process.poll() is not None:
             return
 
@@ -236,10 +403,16 @@ class Service:
                 log_file.flush()
 
     def describe(self):
-        return {"running": self.is_running(), "options": self.options, "log": list(self.log)}
+        return {
+            "running": self.is_running(),
+            "copying": self.is_copying,
+            "options": self.options,
+            "log": list(self.log),
+        }
 
 
-# The model folders stage.sh copies, by what they are for: a file in comfyui/background_removal is Cutout's
+# The model folders copied to the pod's disk, by what they are for: comfyui by stage.sh after every start (a
+# file in comfyui/background_removal is Cutout's), the others by ModelCopies when a job first needs them
 STAGED_KINDS = ("comfyui", "chat", "caption", "video")
 
 # How often the list of models on the volume is read again: listing it is slow, and it changes rarely
@@ -261,20 +434,22 @@ def is_process_running(marker):
 
 
 class Staging:
-    """How far stage.sh has copied each model from the volume to the pod's disk, for the header's pod popover.
+    """How far each model is copied from the volume to the pod's disk, for the header's pod popover.
 
     The volume is listed in the background every few minutes (slow, and rarely changes); the copies on the
     pod's disk are looked at on every ask (cheap). Each model is:
 
     - `ready`: whole on the pod's disk, so it loads fast
-    - `copying`: being copied now, `copied` bytes so far
-    - `waiting`: stage.sh is running and will get to it
-    - `volume`: stage.sh has finished without copying it (no room on the disk): it loads from the volume
+    - `copying`: being copied now (by stage.sh or ModelCopies), `copied` bytes so far
+    - `waiting`: one of ComfyUI's, and stage.sh is running and will get to it
+    - `volume`: not on the pod's disk: a chat, caption or Animate model no job has needed yet, or one that
+      didn't fit
     """
 
-    def __init__(self, models, cache):
+    def __init__(self, models, cache, copies):
         self.models = models
         self.cache = cache
+        self.copies = copies
         self.volume = []
         threading.Thread(target=self._list_volume, daemon=True).start()
 
@@ -312,12 +487,18 @@ class Staging:
                 is_ready = copy.is_file() and copy.stat().st_size == model["size"]
                 copied = partial.stat().st_size if partial.is_file() else None
 
+            if model["kind"] == "comfyui":
+                is_copying = is_staging
+            else:
+                is_copying = self.copies.is_copying(model["kind"], model["path"])
             if is_ready:
                 state = "ready"
-            elif copied is not None and is_staging:
+            elif copied is not None and is_copying:
                 state = "copying"
+            elif is_staging and model["kind"] == "comfyui":
+                state = "waiting"
             else:
-                state = "waiting" if is_staging else "volume"
+                state = "volume"
             items.append(
                 {
                     "kind": model["kind"],
@@ -420,7 +601,7 @@ def main():
     parser.add_argument("--app", type=Path, required=True, help="Frozen's service scripts, copied from the PC")
     parser.add_argument("--models", type=Path, required=True, help="The model folders, on the global volume")
     parser.add_argument(
-        "--cache", type=Path, required=True, help="Copies of the voice and caption models on the pod's disk"
+        "--cache", type=Path, required=True, help="Copies of the models on the pod's disk, by the volume's folders"
     )
     parser.add_argument("--media", type=Path, required=True, help="Holds input/ and output/, as ComfyUI sees them")
     parser.add_argument("--logs", type=Path, required=True)
@@ -430,7 +611,8 @@ def main():
     roots = {root: (args.media / root).resolve() for root in ROOTS}
     # Beside the models on the volume: scripts run by hand to set the pod up (is_setting_up)
     setup_dir = args.models.parent / "setup"
-    staging = Staging(args.models, args.cache)
+    copies = ModelCopies(args.models, args.cache)
+    staging = Staging(args.models, args.cache, copies)
     for folder in [*roots.values(), args.logs]:
         folder.mkdir(parents=True, exist_ok=True)
 
@@ -444,7 +626,7 @@ def main():
     sd_cli = args.sdcpp / "sd-cli" if args.sdcpp else None
 
     def models_roots(kind):
-        """The --models-root arguments of a Python service: the copy on the pod's disk first (stage.sh puts
+        """The --models-root arguments of a Python service: the copy on the pod's disk first (ModelCopies puts
         each model folder there whole, and it loads far faster from there), then the volume."""
         return ["--models-root", str(args.cache / kind), "--models-root", str(args.models / kind)]
 
@@ -484,7 +666,7 @@ def main():
             raise ValueError(f"The chat model {model} isn't on the pod")
         if not isinstance(context, int) or context < 512:
             raise ValueError("A context of at least 512 tokens is needed")
-        # The copy on the pod's disk when stage.sh has made it (it renames each file into place when whole)
+        # The copy on the pod's disk when there is one (ModelCopies renames each file into place when whole)
         copy = args.cache / "chat" / model
         # The same settings the worker runs it with on the PC (worker/llama.ts)
         return [
@@ -500,7 +682,7 @@ def main():
         ]
 
     def video_model(name):
-        """A file in the video folder, by its bare name: the copy on the pod's disk when stage.sh has made it."""
+        """A file in the video folder, by its bare name: the copy on the pod's disk when there is one."""
         if not isinstance(name, str) or Path(name).name != name or not (video_models / name).is_file():
             raise ValueError(f"The video model {name} isn't on the pod")
         copy = args.cache / "video" / name
@@ -558,12 +740,27 @@ def main():
             command += ["-i", str(image)]
         return command, video, frames
 
-    video_run = VideoRun(video_command, args.logs)
+    def video_models_of(options):
+        """The files an Animate job loads, as `video_command` checked them."""
+        names = [options.get("model"), options.get("textEncoder"), options.get("vae")]
+        if options.get("audioVae"):
+            names.append(options.get("audioVae"))
+        return names
+
+    def caption_models_of(_options):
+        """Every captioning model: the service is started once, and a request names which it loads."""
+        folder = args.models / "caption"
+        if not folder.is_dir():
+            return []
+        return [("caption", entry.name) for entry in sorted(folder.iterdir()) if entry.is_dir()]
+
+    video_run = VideoRun(video_command, video_models_of, copies, args.logs)
 
     services = {
-        "voice": Service("voice", voice_command, args.logs),
-        "caption": Service("caption", caption_command, args.logs),
-        "chat": Service("chat", chat_command, args.logs),
+        # Voice runs on the owner's PC; on the pod it loads from the volume
+        "voice": Service("voice", voice_command, args.logs, copies),
+        "caption": Service("caption", caption_command, args.logs, copies, caption_models_of),
+        "chat": Service("chat", chat_command, args.logs, copies, lambda options: [("chat", options["model"])]),
     }
 
     def installed_models():
