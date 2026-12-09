@@ -1,4 +1,5 @@
 import {
+  ANIMA_NEGATIVE,
   IMAGE_DEFAULT_SAMPLERS,
   IMAGE_FAMILY_LABELS,
   IMAGE_FAMILY_SAMPLING,
@@ -301,6 +302,76 @@ function addMossImage(builder: GraphBuilder, options: ImageOptions): NodeRef {
 }
 
 /**
+ * Adds an Anima generation to a workflow: text to image only. Anima is a 2B model (its fine-tunes are the
+ * same size) that reads prompts with Qwen3 0.6B and works in the Qwen-Image VAE's latent space, whose
+ * empty latent the plain node makes. The nodes are those of ComfyUI's own workflow for it.
+ *
+ * - Prompts are Danbooru tags and plain words alike; artists are tagged `@name`, which is how an artist's
+ *   LoRA is called up too.
+ * - No shift node: ComfyUI samples Anima at shift 3 by itself, the value its makers and the owner's artist
+ *   use.
+ * - An empty negative prompt falls back to `ANIMA_NEGATIVE`.
+ *
+ * @returns The decoded image batch
+ * @throws {Error} When given references or no size
+ */
+function addAnimaImage(builder: GraphBuilder, options: ImageOptions): NodeRef {
+  if (options.references.length > 0) {
+    throw new Error("Anima doesn't take reference images")
+  }
+  if (!options.size) {
+    throw new Error("An image without references needs a size")
+  }
+
+  const loaded = builder.add(
+    "UNETLoader",
+    { unet_name: options.model, weight_dtype: "default" },
+    "Loading the image model"
+  )
+  const model = applyLora(builder, loaded, options.lora)
+  const textEncoder = builder.add(
+    "CLIPLoader",
+    { clip_name: options.textEncoder, type: "stable_diffusion", device: "default" },
+    "Loading the text encoder"
+  )
+  const vae = builder.add("VAELoader", { vae_name: options.vae })
+
+  const positive = builder.add(
+    "CLIPTextEncode",
+    { clip: textEncoder, text: options.prompt },
+    "Reading the prompt"
+  )
+  const negative = builder.add("CLIPTextEncode", {
+    clip: textEncoder,
+    text: options.negative.trim() || ANIMA_NEGATIVE
+  })
+  const latent = builder.add("EmptyLatentImage", {
+    width: options.size.width,
+    height: options.size.height,
+    batch_size: options.count
+  })
+
+  const sampled = builder.add(
+    "KSampler",
+    {
+      model,
+      seed: options.seed,
+      steps: options.steps,
+      cfg: options.cfg,
+      sampler_name: options.sampler ?? IMAGE_FAMILY_SAMPLING.anima.samplers.create,
+      scheduler: "simple",
+      positive,
+      negative,
+      latent_image: latent,
+      denoise: 1
+    },
+    "Painting"
+  )
+
+  return builder.add("VAEDecode", { samples: sampled, vae }, "Decoding the image")
+}
+
+/**
  * Adds an image generation to a workflow, on whichever family the request's model belongs to.
  *
  * @param image - `Engine.Models.image`: what is installed, per family
@@ -325,9 +396,14 @@ function addImage(
     vae: installed.vae,
     editLora: installed.editLora
   }
-  return family === "moss"
-    ? addMossImage(builder, options)
-    : addQwenImage(builder, options)
+  switch (family) {
+    case "moss":
+      return addMossImage(builder, options)
+    case "anima":
+      return addAnimaImage(builder, options)
+    case "qwen":
+      return addQwenImage(builder, options)
+  }
 }
 
 /**

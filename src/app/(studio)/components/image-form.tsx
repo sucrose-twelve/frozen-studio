@@ -91,7 +91,7 @@ const COUNT_OPTIONS: Option<number>[] = IMAGE_COUNTS.map((count) => ({
 
 /**
  * The Image form: text to image, or an edit when reference images are added. Qwen-Image 2.1 does both;
- * MOSS-Image only draws new images (`canEditImages`).
+ * MOSS-Image and Anima only draw new images (`canEditImages`).
  */
 export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
   const engine = useEngine()
@@ -362,8 +362,7 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
 
     handleReferencesChange([])
     toast(`${modelLabel(model)} doesn't take reference images`, {
-      description:
-        "They were removed. Pick Qwen-Image or MOSS-Image to edit or mix images."
+      description: "They were removed. Pick a Qwen-Image model to edit or mix images."
     })
   }, [canEdit, model, form, handleReferencesChange])
 
@@ -469,11 +468,13 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
             <PromptField
               label='Prompt'
               placeholder={
-                !hasReferences
-                  ? "Describe the image in plain sentences: subject, setting, light, style."
-                  : family === "moss"
-                    ? "Say what each image is, then the change and what to keep: “Image 1 is the character, image 2 is the outfit. Show the character from image 1 wearing the outfit from image 2: (the outfit in words). Keep her face and hair.” Crop an outfit or pose out of a sheet first."
-                    : "What to change, in plain sentences. Say what to keep, and which image is which: “Dress the woman in image 1 in the outfit from image 2. Keep her pose.”"
+                family === "anima"
+                  ? "Tags or plain words, quality first: “masterpiece, best quality, 1girl, black hair, pink sweater, arms crossed, white background”. An artist's style is @name."
+                  : !hasReferences
+                    ? "Describe the image in plain sentences: subject, setting, light, style."
+                    : family === "moss"
+                      ? "Say what each image is, then the change and what to keep: “Image 1 is the character, image 2 is the outfit. Show the character from image 1 wearing the outfit from image 2: (the outfit in words). Keep her face and hair.” Crop an outfit or pose out of a sheet first."
+                      : "What to change, in plain sentences. Say what to keep, and which image is which: “Dress the woman in image 1 in the outfit from image 2. Keep her pose.”"
               }
               {...field}
             />
@@ -673,7 +674,9 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
         <p className='text-muted text-xs'>
           {hasLoras
             ? "A LoRA changes what the model draws, or how. Most need their trigger word at the start of the prompt: see the LoRA's own page."
-            : `No LoRA for ${IMAGE_FAMILY_LABELS[family]} is installed.`}
+            : family === "anima"
+              ? "No LoRA for Anima is installed. Anima LoRAs go in ComfyUI's loras/anima folder."
+              : `No LoRA for ${IMAGE_FAMILY_LABELS[family]} is installed.`}
         </p>
         <FieldRow label='Seed'>
           <Input

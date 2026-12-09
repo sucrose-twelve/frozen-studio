@@ -147,16 +147,19 @@ export const IMAGE_DEFAULT_SAMPLERS = {
 /**
  * In the order the Image form lists their models. The first family that is installed is the default: its
  * first model is what the form starts on.
- * MOSS-Image leads because its pictures came out best when the owner compared the families.
+ * MOSS-Image leads because its pictures came out best when the owner compared the families. Anima, added
+ * on 2026-12-09 for an artist's style LoRA, comes last.
  */
 export const IMAGE_FAMILIES = [
   "moss",
-  "qwen"
+  "qwen",
+  "anima"
 ] as const satisfies readonly Media.ImageFamily[]
 
 export const IMAGE_FAMILY_LABELS: Record<Media.ImageFamily, string> = {
   qwen: "Qwen-Image 2.1",
-  moss: "MOSS-Image"
+  moss: "MOSS-Image",
+  anima: "Anima"
 }
 
 export const IMAGE_DEFAULTS = {
@@ -172,9 +175,9 @@ type ImageSampling = {
   qualities: readonly { id: string; label: string; steps: number }[]
   samplers: { create: Media.ImageSampler; edit: Media.ImageSampler }
   /**
-   * How the family takes reference images: by itself, or with its edit LoRA installed.
+   * How the family takes reference images: by itself, with its edit LoRA installed, or not at all.
    */
-  editing: "built-in" | "lora"
+  editing: "built-in" | "lora" | "none"
   /**
    * The steps and guidance an edit starts from, when they differ from a new image's.
    */
@@ -189,6 +192,9 @@ type ImageSampling = {
  *   is what the original pipeline runs. It edits with a separate edit LoRA, whose author's settings are
  *   30 steps at CFG 4 with `euler`. That guidance is part of how the LoRA works: lower, and things that
  *   were not asked for start to appear in the picture.
+ * - Anima: 30 steps at CFG 4 with `er_sde`, as the owner's artist runs it and as ComfyUI's own workflow
+ *   does (with `euler`); tested on 2026-12-09 at 896 × 1152, about 12 s an image on the RTX 5080. It has no
+ *   way to take reference images.
  */
 export const IMAGE_FAMILY_SAMPLING: Record<Media.ImageFamily, ImageSampling> = {
   qwen: {
@@ -209,8 +215,27 @@ export const IMAGE_FAMILY_SAMPLING: Record<Media.ImageFamily, ImageSampling> = {
     samplers: { create: "er_sde", edit: "euler" },
     editing: "lora",
     edit: { steps: 30, cfg: 4 }
+  },
+  anima: {
+    steps: 30,
+    cfg: 4,
+    qualities: [
+      { id: "draft", label: "Draft", steps: 20 },
+      { id: "standard", label: "Standard", steps: 30 },
+      { id: "fine", label: "Fine", steps: 40 }
+    ],
+    samplers: { create: "er_sde", edit: "er_sde" },
+    editing: "none"
   }
 }
+
+/**
+ * What an Anima image is told to keep out when the negative prompt is left empty: the negative of ComfyUI's
+ * own Anima workflow. The model was trained on quality and score tags, so the low ones are what to steer
+ * away from.
+ */
+export const ANIMA_NEGATIVE =
+  "worst quality, low quality, score_1, score_2, score_3, blurry, jpeg artifacts, sepia"
 
 /**
  * What a MOSS-Image edit is told to keep out when the negative prompt is left empty. At the guidance an

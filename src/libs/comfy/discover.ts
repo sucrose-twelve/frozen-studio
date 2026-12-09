@@ -1,3 +1,5 @@
+import { ANIMA_NAME } from "@/libs/image-model"
+
 import { readComboOptions } from "./client"
 
 /**
@@ -47,6 +49,14 @@ function isMossTextEncoder(name: string) {
 }
 
 /**
+ * Whether a text encoder file is one Anima reads prompts with: Qwen3 0.6B (`qwen_3_06b_base`), or a
+ * fine-tune's own copy, which says Anima in its name (`oneObsessionAnima_v40_txt`).
+ */
+function isAnimaTextEncoder(name: string) {
+  return /qwen.?3.?0?\.?6b/i.test(name) || ANIMA_NAME.test(name)
+}
+
+/**
  * Puts the file a pattern matches first, when there is one: the list's first name is the default.
  */
 function preferring(names: string[], pattern: RegExp) {
@@ -66,6 +76,9 @@ function preferring(names: string[], pattern: RegExp) {
  * - Image, second family: MOSS-Image diffusion models, with the Qwen3.5 9B text encoder and the FLUX.2
  *   VAE. LoRAs with "moss" in their name are offered with them, except its edit LoRA, which is what
  *   lets the family take reference images
+ * - Image, third family: Anima and its fine-tunes, with the Qwen3 0.6B text encoder and the Qwen-Image VAE
+ *   (the first one, not 2.1's). Its LoRAs are those that say Anima in their name or folder: a LoRA an
+ *   artist trains is named however they like (`@firstsan anime_base_1.0`), so it goes in `loras/anima`
  * - Cutout: any model in `models/background_removal`
  * - Upscale: any model in `models/upscale_models`, one made for anime first, since that is what the owner
  *   draws
@@ -94,6 +107,14 @@ export async function discoverModels(place: Engine.Place): Promise<ComfyModels> 
   // The full VAE before the "small" one, which trades detail for speed
   const mossVae = pick(vaes, /flux2.?vae\.safetensors$/i, /flux2.?vae/i)
 
+  const animaModels = diffusion.filter((name) => ANIMA_NAME.test(name))
+  // Anima's makers advise the base build of Qwen3 0.6B: others read prompts a little worse
+  const animaTextEncoders = preferring(
+    textEncoders.filter(isAnimaTextEncoder),
+    /qwen.?3.?0?\.?6b.?base/i
+  )
+  const animaVae = pick(vaes, /qwen.?image.?vae/i)
+
   const image: NonNullable<ComfyModels["image"]> = {}
   if (imageModels.length > 0 && imageTextEncoders.length > 0 && imageVae) {
     image.qwen = {
@@ -115,9 +136,18 @@ export async function discoverModels(place: Engine.Place): Promise<ComfyModels> 
       editLora: mossEditLora
     }
   }
+  if (animaModels.length > 0 && animaTextEncoders.length > 0 && animaVae) {
+    image.anima = {
+      models: animaModels,
+      textEncoders: animaTextEncoders,
+      vae: animaVae,
+      loras: loras.filter((name) => ANIMA_NAME.test(name)),
+      editLora: null
+    }
+  }
 
   return {
-    image: image.qwen || image.moss ? image : null,
+    image: image.qwen || image.moss || image.anima ? image : null,
     cutout: backgroundRemoval[0] ? { model: backgroundRemoval[0] } : null,
     upscale: upscaler ? { model: upscaler } : null
   }

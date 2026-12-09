@@ -41,7 +41,7 @@ declare namespace Media {
    * The model families the Image form can run. Each has its own text encoder, VAE and workflow; which one
    * a model file belongs to is read from its name (`imageFamily`).
    */
-  export type ImageFamily = "qwen" | "moss"
+  export type ImageFamily = "qwen" | "moss" | "anima"
 
   /**
    * Samplers offered for image jobs, by the names ComfyUI gives them.
@@ -328,7 +328,7 @@ declare namespace Engine {
    * - `textEncoders` has at least one name, and the first is the one a job gets when it names none
    * - `loras` are the LoRAs made for this family that the user can pick; it is empty when there are none
    * - `editLora` is the LoRA a family needs before it can take reference images (MOSS-Image). `null`
-   *   when it isn't installed, and for a family that edits without one or not at all
+   *   when it isn't installed, and for a family that edits without one or not at all (Anima)
    */
   export type ImageModels = {
     models: string[]

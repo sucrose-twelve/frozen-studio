@@ -152,11 +152,11 @@ return builder.build()
 - Shared pieces live in `shared.ts`: `outputPrefix`, `loadReference` (flattens
   transparency onto white, which the models need), `removeBackground`.
 
-| File        | Builds                                                                                                                                                                                       |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `image.ts`  | `addImage`, on the model's family: Qwen-Image 2.1 (text to image, an edit with references) or MOSS-Image (text to image, an edit with its edit LoRA). Optional LoRA, upscale and cutout copy |
-| `video.ts`  | `buildFrameCutoutGraph`: an Animate job's frames (made by sd-cli, not ComfyUI) cut out on the pod's ComfyUI, saved as role `frame`                                                           |
-| `cutout.ts` | BiRefNet background removal for one image                                                                                                                                                    |
+| File        | Builds                                                                                                                                                                                                              |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `image.ts`  | `addImage`, on the model's family: Qwen-Image 2.1 (text to image, an edit with references), MOSS-Image (text to image, an edit with its edit LoRA) or Anima (text to image). Optional LoRA, upscale and cutout copy |
+| `video.ts`  | `buildFrameCutoutGraph`: an Animate job's frames (made by sd-cli, not ComfyUI) cut out on the pod's ComfyUI, saved as role `frame`                                                                                  |
+| `cutout.ts` | BiRefNet background removal for one image                                                                                                                                                                           |
 
 Rules that keep them honest:
 
@@ -165,7 +165,7 @@ Rules that keep them honest:
   (`params.model`). The Image form has a second one for the text encoder
   (`params.textEncoder`), since more than one build of it can be installed.
 - **The Image form runs more than one family** (`Media.ImageFamily`: Qwen-Image 2.1,
-  MOSS-Image). A file's family is read from its name (`imageFamily` in
+  MOSS-Image, Anima). A file's family is read from its name (`imageFamily` in
   `@/libs/image-model`), `Engine.Models.image` lists each family's models, text encoders,
   VAE and LoRAs, and `IMAGE_FAMILY_SAMPLING` holds how each is sampled and whether it can
   edit. Picking a model of another family resets the form's sampling to that family's. The
@@ -177,10 +177,10 @@ Rules that keep them honest:
   (Qwen-Image) or through an edit LoRA (MOSS-Image, `Engine.ImageModels.editLora`).
   `canEditImages` has the last word: MOSS-Image is kept from editing for now (its edits
   lost the reference's style), so the form and `createJob` both refuse references with it.
-  The edit LoRA is found by `discoverModels` and added by the builder itself; it is not
-  one of the LoRAs the form offers. A family whose edits are sampled differently says so
-  too (`edit`), and the form swaps those settings in and out with the first and the last
-  reference (`imageSamplingDefaults`).
+  Anima has no way to edit (`editing: "none"`). The edit LoRA is found by `discoverModels`
+  and added by the builder itself; it is not one of the LoRAs the form offers. A family
+  whose edits are sampled differently says so too (`edit`), and the form swaps those
+  settings in and out with the first and the last reference (`imageSamplingDefaults`).
 - **Model file names are never hard-coded.** `discoverModels()` (`comfy/discover.ts`) asks
   ComfyUI which files it has and matches them by pattern; the worker adds the voice and
   caption engines (`findVoiceModels`, `findCaptionModels`), and the result
