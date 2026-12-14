@@ -43,6 +43,15 @@ const NO_COMFY_MODELS: ComfyModels = { image: null, cutout: null, upscale: null 
  * refreshed on a slower beat than the status itself.
  */
 const MODELS_REFRESH_MS = 30_000
+
+/**
+ * How many status checks in a row the pod's ComfyUI may miss before it counts as offline. It stops
+ * answering for a few seconds while it moves a large model in or out of VRAM: a Qwen-Image edit loads a
+ * 17 GB text encoder, a 14 GB model and 17 GB per reference image of cache, and missed the 2.5-second check
+ * for 2 to 9 seconds each time (seen 2026-12-12). Three misses, about 12 seconds, outlast that, and a pod
+ * that is really gone is reported off by its own control anyway.
+ */
+const POD_COMFY_MISSES = 3
 const VRAM_REFRESH_MS = 20_000
 
 /**
@@ -52,6 +61,10 @@ type ComfyState = {
   isOnline: boolean
   models: ComfyModels
   modelsAt: number
+  /**
+   * The checks it has missed in a row.
+   */
+  misses: number
 }
 
 type EngineState = {
@@ -69,8 +82,8 @@ type EngineState = {
 
 const state: EngineState = {
   comfy: {
-    local: { isOnline: false, models: NO_COMFY_MODELS, modelsAt: 0 },
-    pod: { isOnline: false, models: NO_COMFY_MODELS, modelsAt: 0 }
+    local: { isOnline: false, models: NO_COMFY_MODELS, modelsAt: 0, misses: 0 },
+    pod: { isOnline: false, models: NO_COMFY_MODELS, modelsAt: 0, misses: 0 }
   },
   isPodOnline: false,
   podModelsAt: 0,
@@ -206,8 +219,18 @@ async function checkComfy(place: Engine.Place, now: number) {
   const comfy = state.comfy[place]
   const wasOnline = comfy.isOnline
   const isUp = await isComfyOnline(place)
-  // A file crossing the tunnel holds up the check to the pod's ComfyUI behind it, which says nothing about it
-  comfy.isOnline = isUp || (place === "pod" && wasOnline && isPodTransferring())
+  comfy.misses = isUp ? 0 : comfy.misses + 1
+
+  // The pod's ComfyUI keeps its last answer while it may only be busy: loading a large model
+  // (`POD_COMFY_MISSES`), or behind a file crossing the tunnel, which holds up the check. Not once the pod
+  // is being let go, or is gone
+  const isPodUp = !isPodManaged || describePodControl(false)?.state === "on"
+  const isBusyOnPod =
+    place === "pod" &&
+    wasOnline &&
+    isPodUp &&
+    (comfy.misses < POD_COMFY_MISSES || isPodTransferring())
+  comfy.isOnline = isUp || isBusyOnPod
 
   const name = place === "pod" ? "The pod's ComfyUI" : "ComfyUI"
   if (!comfy.isOnline) {

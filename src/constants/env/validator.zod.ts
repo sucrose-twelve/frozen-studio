@@ -110,11 +110,12 @@ export const podSchema = z.object({
    */
   minCudaVersion: z.string().default("13.2"),
   /**
-   * The pod's own disk: the unpacked runtime (21 GB), the copies of the models (all of them come to about
-   * 120 GB, since loading from the volume crawls) and the media of the session. It costs only while the pod
-   * runs.
+   * The pod's own disk: the unpacked runtime (21 GB), the copies of the models (since loading from the
+   * volume crawls; ComfyUI's come to 63 GB since Caption, Chat and Animate were paused) and the media of the
+   * session, with the 10 GB `stage.sh` leaves free. Raise it with the models: a model that doesn't fit stays
+   * on the volume. It costs only while the pod runs.
    */
-  diskGb: z.string().transform(Number).default(200),
+  diskGb: z.string().transform(Number).default(120),
   idleMinutes: z.string().transform(Number).default(15),
   /**
    * The private key whose public half (`<key>.pub`) the pod is created with, for the tunnel.

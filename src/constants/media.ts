@@ -28,6 +28,25 @@ export const JOB_KIND_LABELS: Record<Media.JobKind, string> = {
   speech: "Speech"
 }
 
+/**
+ * The kinds of job switched off for now (the owner's call, 2026-12-14). Caption and Chat are gone from the
+ * header and their pages answer 404; Animate's tab and every button that leads to its form are disabled;
+ * the server refuses all of them. Their models were deleted from the pod's volume, so bringing one back
+ * means downloading its models again (`pod/download.py`, `pod/download-video.sh`) before taking it out of
+ * this list.
+ */
+export const PAUSED_KINDS: readonly Media.JobKind[] = [
+  "video",
+  "caption",
+  "chat",
+  "speech"
+]
+
+/**
+ * What a form or an action says about a paused kind.
+ */
+export const PAUSED_NOTE = "This is switched off for now."
+
 export const JOB_STATUSES = [
   "queued",
   "running",

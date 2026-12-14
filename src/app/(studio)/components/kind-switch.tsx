@@ -12,6 +12,10 @@ export type KindItem<T extends string> = {
   id: T
   label: string
   Icon: SwitchIcon
+  /**
+   * Shown but can't be chosen (a kind switched off for now).
+   */
+  isDisabled?: boolean
 }
 
 /**
@@ -98,8 +102,12 @@ export function KindSwitch<T extends string>({
         className='min-w-0 flex-1'
         selectedKeys={kindKeys}
         onSelectionChange={handleKindChange}>
-        {items.map(({ id, label: name, Icon }, index) => (
-          <ToggleButton key={id} id={id} className='min-w-0 flex-1 rounded-none px-2'>
+        {items.map(({ id, label: name, Icon, isDisabled }, index) => (
+          <ToggleButton
+            key={id}
+            id={id}
+            isDisabled={isDisabled}
+            className='min-w-0 flex-1 rounded-none px-2'>
             {index > 0 ? <ToggleButtonGroup.Separator /> : null}
             <Icon size={17} strokeWidth={1.75} />
             {name}

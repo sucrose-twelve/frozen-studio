@@ -13,6 +13,7 @@ import {
   IMAGE_SIZES,
   IMAGE_UPSCALE_LONG_SIDE,
   IMAGE_UPSCALE_SIZES,
+  PAUSED_KINDS,
   SPEECH_LANGUAGE_LABELS,
   STUDIO_MODES,
   VIDEO_SETTINGS
@@ -21,6 +22,13 @@ import {
 import { loraLabel } from "./image-model"
 import { modelLabel } from "./model-name"
 import { voiceLabel } from "./voice-model"
+
+/**
+ * Whether a kind of job is switched off for now (`PAUSED_KINDS`).
+ */
+export function isPausedKind(kind: Media.JobKind) {
+  return PAUSED_KINDS.includes(kind)
+}
 
 /**
  * Whether a kind of job is one of the studio page's modes, rather than Caption's or the Chat page's.

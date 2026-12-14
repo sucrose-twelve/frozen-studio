@@ -5,10 +5,15 @@ import { randomUUID } from "node:crypto"
 import { and, eq, inArray, sql } from "drizzle-orm"
 import { z } from "zod"
 
-import { ACTIVE_JOB_STATUSES, CHAT_SAMPLING, POD_ONLY_NOTES } from "@/constants"
+import {
+  ACTIVE_JOB_STATUSES,
+  CHAT_SAMPLING,
+  PAUSED_NOTE,
+  POD_ONLY_NOTES
+} from "@/constants"
 import { POD } from "@/constants/env"
 import { db, schema } from "@/drizzle"
-import { jobDetails, randomSeed } from "@/libs/job"
+import { isPausedKind, jobDetails, randomSeed } from "@/libs/job"
 import { enqueueJobs, readEngineStatus } from "@/libs/queue"
 
 import { characterValues } from "../utils"
@@ -189,6 +194,8 @@ export async function createChat(input: unknown) {
  * @returns The reply's job id
  */
 export async function sendMessage(input: unknown) {
+  if (isPausedKind("chat")) return { ok: false as const, message: PAUSED_NOTE }
+
   const parsed = messageValidator.safeParse(input)
   if (!parsed.success) {
     return { ok: false as const, message: z.prettifyError(parsed.error) }
@@ -219,6 +226,8 @@ export async function sendMessage(input: unknown) {
  * @returns The reply's job id
  */
 export async function requestReply(input: unknown) {
+  if (isPausedKind("chat")) return { ok: false as const, message: PAUSED_NOTE }
+
   const parsed = replyValidator.safeParse(input)
   if (!parsed.success) return { ok: false as const, message: "Invalid message" }
 
@@ -272,6 +281,8 @@ async function queueSpeech(params: Media.SpeechParams) {
  * @returns The speech job's id
  */
 export async function speakMessage(input: unknown) {
+  if (isPausedKind("speech")) return { ok: false as const, message: PAUSED_NOTE }
+
   const parsed = idValidator.safeParse(input)
   if (!parsed.success) return { ok: false as const, message: "Invalid message" }
 
@@ -339,6 +350,8 @@ export async function speakMessage(input: unknown) {
  * @returns The sample's job id
  */
 export async function createVoiceSample(input: unknown) {
+  if (isPausedKind("chat")) return { ok: false as const, message: PAUSED_NOTE }
+
   const parsed = voiceValidator.safeParse(input)
   if (!parsed.success) {
     return { ok: false as const, message: z.prettifyError(parsed.error) }

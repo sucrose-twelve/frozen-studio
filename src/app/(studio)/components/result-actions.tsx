@@ -14,7 +14,7 @@ import { useCallback, useState } from "react"
 
 import { createJob, rerollJob } from "@/actions/jobs/create"
 import type { AssetView, JobDetail } from "@/actions/jobs/read"
-import { isStudioMode } from "@/libs/job"
+import { isPausedKind, isStudioMode } from "@/libs/job"
 
 import { usePrefill } from "../hooks/use-prefill"
 import { useStudioQuery } from "../hooks/use-studio-query"
@@ -94,17 +94,25 @@ export function ResultActions({
     else toast.danger(result.message)
   }, [asset, openJob])
 
+  // A job of a paused kind (an Animate video) can still be looked at, but not made again
+  const isJobPaused = isPausedKind(job.kind)
+
   return (
     <div className='flex flex-wrap items-center gap-2'>
       <Button
         variant='secondary'
         size='sm'
+        isDisabled={isJobPaused}
         isPending={pending === "reroll"}
         onPress={handleReroll}>
         <RefreshCw {...ICON} />
         Reroll
       </Button>
-      <Button variant='secondary' size='sm' onPress={handleReuse}>
+      <Button
+        variant='secondary'
+        size='sm'
+        isDisabled={isJobPaused}
+        onPress={handleReuse}>
         <SlidersHorizontal {...ICON} />
         Reuse settings
       </Button>
@@ -125,14 +133,21 @@ export function ResultActions({
               Cut out
             </Button>
           )}
-          <Button variant='secondary' size='sm' onPress={handleAnimate}>
+          <Button
+            variant='secondary'
+            size='sm'
+            isDisabled={isPausedKind("video")}
+            onPress={handleAnimate}>
             <FilmSparkles {...ICON} />
             Animate
           </Button>
-          <Button variant='secondary' size='sm' onPress={handleDescribe}>
-            <ScanText {...ICON} />
-            Describe
-          </Button>
+          {/* Caption's page is gone while it is paused, so there is nowhere to send the image */}
+          {isPausedKind("caption") ? null : (
+            <Button variant='secondary' size='sm' onPress={handleDescribe}>
+              <ScanText {...ICON} />
+              Describe
+            </Button>
+          )}
         </>
       ) : null}
 

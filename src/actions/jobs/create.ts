@@ -3,7 +3,7 @@
 import { asc, eq, inArray } from "drizzle-orm"
 import { z } from "zod"
 
-import { NO_POD_NOTE, POD_ONLY_NOTES } from "@/constants"
+import { NO_POD_NOTE, PAUSED_NOTE, POD_ONLY_NOTES } from "@/constants"
 import { POD } from "@/constants/env"
 import { db, schema } from "@/drizzle"
 import {
@@ -13,6 +13,7 @@ import {
   textEncodersFor
 } from "@/libs/image-model"
 import {
+  isPausedKind,
   jobDetails,
   randomSeed,
   toCaptionParams,
@@ -85,6 +86,8 @@ export async function createJob(input: unknown) {
   }
 
   const data = parsed.data
+  if (isPausedKind(data.kind)) return { ok: false as const, message: PAUSED_NOTE }
+
   const referenceIds = "references" in data ? [...new Set(data.references)] : []
   if (referenceIds.length > 0) {
     const found = await db
@@ -239,6 +242,7 @@ export async function rerollJob(input: unknown) {
     .where(eq(schema.jobs.id, parsed.data.id))
     .limit(1)
   if (!job) return { ok: false as const, message: "That job no longer exists." }
+  if (isPausedKind(job.kind)) return { ok: false as const, message: PAUSED_NOTE }
 
   const inputs = await db
     .select({ assetId: schema.jobInputs.assetId })

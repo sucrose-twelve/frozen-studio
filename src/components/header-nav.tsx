@@ -9,14 +9,26 @@ import {
 import NextLink from "next/link"
 import { usePathname } from "next/navigation"
 
+import { isPausedKind } from "@/libs/job"
 import { cls } from "@/libs/utils"
 
-const LINKS = [
-  { href: "/", label: "Studio", Icon: Sparkles },
-  { href: "/caption", label: "Caption", Icon: ScanText },
-  { href: "/chat", label: "Chat", Icon: MessageSquare },
-  { href: "/gallery", label: "Gallery", Icon: GalleryThumbnails }
-] as const
+/**
+ * The sections, each with the kind of job it is for: one whose kind is paused (`PAUSED_KINDS`) isn't
+ * shown.
+ */
+const LINKS: {
+  href: string
+  label: string
+  Icon: typeof Sparkles
+  kind: Media.JobKind | null
+}[] = [
+  { href: "/", label: "Studio", Icon: Sparkles, kind: null },
+  { href: "/caption", label: "Caption", Icon: ScanText, kind: "caption" },
+  { href: "/chat", label: "Chat", Icon: MessageSquare, kind: "chat" },
+  { href: "/gallery", label: "Gallery", Icon: GalleryThumbnails, kind: null }
+]
+
+const SHOWN_LINKS = LINKS.filter((link) => link.kind === null || !isPausedKind(link.kind))
 
 /**
  * The header's section links, with the current one marked.
@@ -26,7 +38,7 @@ export function HeaderNav() {
 
   return (
     <nav className='flex h-full items-center gap-x-6'>
-      {LINKS.map(({ href, label, Icon }) => {
+      {SHOWN_LINKS.map(({ href, label, Icon }) => {
         // The Chat page has the character editor under it
         const isActive = href === "/chat" ? pathname.startsWith(href) : pathname === href
 

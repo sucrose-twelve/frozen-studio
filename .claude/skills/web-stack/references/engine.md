@@ -551,6 +551,11 @@ file stay on the PC; the pod runs a ComfyUI, the caption service and llama-serve
   behind it, so a failed check then keeps the last answer (`isPodTransferring`). In pod
   mode the header's memory chip shows the pod's memory, or nothing while it doesn't
   answer.
+- **The pod's ComfyUI goes quiet while it loads a big model.** A Qwen-Image edit moves 30
+  GB or more of weights and reference cache in and out of VRAM, and ComfyUI then misses
+  the 2.5-second status check for 2 to 9 seconds. It counts as offline only after
+  `POD_COMFY_MISSES` (3) misses in a row, about 12 seconds, so the header no longer
+  flickers through every edit; a pod being let go is reported offline at once.
 - **The pod's disk is wiped when it stops.** `pod/setup.sh` builds the environments and
   programs once and packs them onto the global volume (`/workspace_global/frozen`), where
   the models live too; `pod/start.sh` unpacks them and starts ComfyUI and the agent. The
@@ -584,7 +589,9 @@ file stay on the PC; the pod runs a ComfyUI, the caption service and llama-serve
   `--models-root` (the agent passes the copy, then the volume), llama-server and sd-cli
   through the agent picking the copy of their files. From the copy: the first MOSS-Image
   job took 36 s, llama-server loaded in about 9 s and VoxCPM2 in 34 s (a spoken chat
-  reply: 80 s, against 523 s from the volume). `POD_DISK_GB` is 200, room for every model.
+  reply: 80 s, against 523 s from the volume). `POD_DISK_GB` is 120 since Caption, Chat
+  and Animate were paused and their models deleted (2026-12-14): 21 GB of runtime, 63 GB
+  of ComfyUI models and room to spare. Raise it before adding models back.
 
 - **Versions match the PC's** (pinned in `setup.sh`), so a job does the same on both.
 - **Animate runs on sd-cli, not ComfyUI** (`worker/video.ts`): Sakura's MiniMax-H3 GGUFs

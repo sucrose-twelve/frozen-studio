@@ -5,7 +5,7 @@ import { useCallback, useEffect } from "react"
 
 import { JOB_KIND_LABELS } from "@/constants"
 import { useStore } from "@/hooks"
-import { isStudioMode } from "@/libs/job"
+import { isPausedKind, isStudioMode } from "@/libs/job"
 
 import { useStudioQuery } from "../hooks/use-studio-query"
 import { CutoutForm } from "./cutout-form"
@@ -19,7 +19,12 @@ import { VoiceForm } from "./voice-form"
  */
 const MAKER_MODES: KindItem<Media.StudioMode>[] = [
   { id: "image", label: JOB_KIND_LABELS.image, Icon: ImageSparkles },
-  { id: "video", label: JOB_KIND_LABELS.video, Icon: FilmSparkles },
+  {
+    id: "video",
+    label: JOB_KIND_LABELS.video,
+    Icon: FilmSparkles,
+    isDisabled: isPausedKind("video")
+  },
   { id: "voice", label: JOB_KIND_LABELS.voice, Icon: Mic }
 ]
 
@@ -39,7 +44,9 @@ const CUTOUT_MODE: KindItem<Media.StudioMode> = {
 export function StudioForms() {
   const { query, setMode } = useStudioQuery()
   const prefill = useStore((state) => state.prefill)
-  const mode = query.mode
+  // A paused mode can still be asked for by its URL (an old link, a video job's page): the Image form
+  // shows instead
+  const mode = isPausedKind(query.mode) ? "image" : query.mode
 
   const handleModeChange = useCallback(
     (next: Media.StudioMode) => void setMode(next),
@@ -47,7 +54,9 @@ export function StudioForms() {
   )
 
   useEffect(() => {
-    if (prefill && isStudioMode(prefill.kind)) void setMode(prefill.kind)
+    if (prefill && isStudioMode(prefill.kind) && !isPausedKind(prefill.kind)) {
+      void setMode(prefill.kind)
+    }
   }, [prefill, setMode])
 
   return (
