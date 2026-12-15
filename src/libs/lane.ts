@@ -11,8 +11,8 @@ const isPodMode = POD.url !== undefined
  * - Animate and Chat run on the pod only, where their models are
  * - Image and Caption run where their form said (`place`); jobs from before there was a choice run on
  *   this PC
- * - Voice, Cutout and a chat message's speech run on this PC only (the speech's translation, on the chat
- *   model, is the pod's: see `needsPod`)
+ * - Voice, Cutout, Upscale and a chat message's speech run on this PC only (the speech's translation, on
+ *   the chat model, is the pod's: see `needsPod`)
  */
 export function placeOf(params: Media.JobParams): Engine.Place {
   if (!isPodMode) return "local"

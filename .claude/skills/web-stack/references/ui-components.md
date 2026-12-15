@@ -73,9 +73,10 @@ two controls beside them. Use them; don't restyle per form.
   buttons are attached (one band of background) with a `ToggleButtonGroup.Separator` in
   every button but the first.
 - `KindSwitch` — the switch between kinds of media, used by the studio (its modes) and the
-  gallery (its filter): the kinds that are made as named buttons in one group, and Cutout
-  beside them as an icon-only button, with one choice across both groups. On/off settings
-  can join the icon group as `toggles` (the gallery's Favorites).
+  gallery (its filter): the kinds that are made as named buttons in one group, and one
+  more beside them as an icon-only button (the studio's Tools form, the gallery's Cutout
+  filter), with one choice across both groups. On/off settings can join the icon group as
+  `toggles` (the gallery's Favorites).
 - `ModelSelect` — the first thing in a form whose kind has models to choose from: a
   `Select` over what the engine reports, shown with a single model too and disabled
   without any. Pair it with `useDefaultModel`, which keeps the form on an installed one.
@@ -154,6 +155,9 @@ runs.
   takes its cutout (same job, same position) along, and the job goes too when it was the
   last result (`isLastResultOf`). The canvas or the gallery's viewer then moves to the
   next image of the job.
+- **Several images** at once: the gallery's tiles have a tick box (`GalleryTile`, the
+  selection in `stores/gallery`), and `GallerySelectionBar` deletes the ticked ones with
+  `deleteAssets`, each as `deleteAsset` would.
 - A **job** without an image on screen (voice clips, captions, a failed job) is deleted
   whole (`DeleteJobButton` → `deleteJob`).
 
@@ -239,6 +243,7 @@ variants from those. So:
 
 Keyline (`@keyline-icons/react`), covered in [libraries.md](libraries.md#keyline-icons).
 Each mode has its icon, used wherever the mode is named: `ImageSparkles` (image),
-`Scissors` (cutout), `Mic` (voice), `ScanText` (caption, which is a page in the header
-rather than a mode of the studio), `MessageSquare` (chat, also a page of its own). A voice
-clip, which has no picture, is shown as `AudioLines`.
+`PencilRuler2` (the Tools form; within it `Scissors` for removing the background and
+`ImageArrowUp` for upscaling), `Mic` (voice), `ScanText` (caption, which is a page in the
+header rather than a mode of the studio), `MessageSquare` (chat, also a page of its own).
+A voice clip, which has no picture, is shown as `AudioLines`.

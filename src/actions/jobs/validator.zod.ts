@@ -61,8 +61,7 @@ export const imageValidator = z
     lora: z.string().min(1).nullable(),
     loraStrength: z.number().min(LORA_STRENGTH.min).max(LORA_STRENGTH.max),
     seed,
-    shouldRemoveBackground: z.boolean(),
-    shouldUpscale: z.boolean()
+    shouldRemoveBackground: z.boolean()
   })
   .refine((value) => value.aspect !== null || value.references.length > 0, {
     error: "Pick a size, or add a reference image to follow",
@@ -99,6 +98,16 @@ export const cutoutValidator = z.object({
 })
 
 export type CutoutValidator = z.infer<typeof cutoutValidator>
+
+export const upscaleValidator = z.object({
+  kind: z.literal("upscale"),
+  references: z
+    .array(z.uuid())
+    .min(1, { error: "Add at least one image" })
+    .max(MAX_REFERENCES.upscale)
+})
+
+export type UpscaleValidator = z.infer<typeof upscaleValidator>
 
 export const voiceValidator = z
   .object({
@@ -173,6 +182,7 @@ export const jobValidator = z.discriminatedUnion("kind", [
   imageValidator,
   videoValidator,
   cutoutValidator,
+  upscaleValidator,
   voiceValidator,
   captionValidator
 ])

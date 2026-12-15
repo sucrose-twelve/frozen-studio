@@ -40,8 +40,7 @@ export const IMAGE_FORM_DEFAULTS: ImageValidator = {
   lora: null,
   loraStrength: LORA_STRENGTH.initial,
   seed: null,
-  shouldRemoveBackground: false,
-  shouldUpscale: false
+  shouldRemoveBackground: false
 }
 
 export const VIDEO_FORM_DEFAULTS: VideoValidator = {
@@ -120,7 +119,6 @@ export function resultFacts(job: JobDetail, asset: AssetView) {
     // Only a sampler that was picked by hand is worth a chip; "Auto" is the usual case
     if (params.sampler) facts.push(IMAGE_SAMPLER_LABELS[params.sampler])
     if (params.lora) facts.push(`LoRA ${params.lora.strength}`)
-    if (params.shouldUpscale) facts.push("Upscaled")
     if (params.place === "pod") facts.push(PLACE_LABELS.pod)
     facts.push(`seed ${params.seed}`)
   }

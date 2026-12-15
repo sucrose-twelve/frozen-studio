@@ -14,7 +14,7 @@ import { useCallback, useState } from "react"
 
 import { createJob, rerollJob } from "@/actions/jobs/create"
 import type { AssetView, JobDetail } from "@/actions/jobs/read"
-import { isPausedKind, isStudioMode } from "@/libs/job"
+import { isPausedKind, studioModeOf } from "@/libs/job"
 
 import { usePrefill } from "../hooks/use-prefill"
 import { useStudioQuery } from "../hooks/use-studio-query"
@@ -63,7 +63,7 @@ export function ResultActions({
     setPending(null)
 
     // A caption's result is text, and chat jobs never reach here: a reroll of those shows on the Image form
-    if (result.ok) openJob(result.id, isStudioMode(job.kind) ? job.kind : "image")
+    if (result.ok) openJob(result.id, studioModeOf(job.kind) ?? "image")
     else toast.danger(result.message)
   }, [job.id, job.kind, openJob])
 
@@ -90,7 +90,7 @@ export function ResultActions({
     const result = await createJob({ kind: "cutout", references: [asset.id] })
     setPending(null)
 
-    if (result.ok) openJob(result.ids[0] ?? null, "cutout")
+    if (result.ok) openJob(result.ids[0] ?? null, "tools")
     else toast.danger(result.message)
   }, [asset, openJob])
 

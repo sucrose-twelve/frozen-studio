@@ -2,6 +2,7 @@ export const JOB_KINDS = [
   "image",
   "video",
   "cutout",
+  "upscale",
   "voice",
   "caption",
   "chat",
@@ -9,19 +10,44 @@ export const JOB_KINDS = [
 ] as const satisfies readonly Media.JobKind[]
 
 /**
- * The kinds on the studio page's mode switch, in its order. Caption is in the header instead.
+ * The forms on the studio page's mode switch. Caption is in the header instead.
  */
 export const STUDIO_MODES = [
   "image",
   "video",
-  "cutout",
-  "voice"
+  "voice",
+  "tools"
 ] as const satisfies readonly Media.StudioMode[]
+
+/**
+ * The kinds of job the studio page lists along the bottom of its canvas: what its forms make.
+ */
+export const STUDIO_JOB_KINDS = [
+  "image",
+  "video",
+  "cutout",
+  "upscale",
+  "voice"
+] as const satisfies readonly Media.JobKind[]
+
+/**
+ * The tools of the studio's Tools form, in the order it offers them.
+ */
+export const IMAGE_TOOLS = [
+  "cutout",
+  "upscale"
+] as const satisfies readonly Media.ImageTool[]
+
+export const IMAGE_TOOL_LABELS: Record<Media.ImageTool, string> = {
+  cutout: "Remove background",
+  upscale: "Upscale"
+}
 
 export const JOB_KIND_LABELS: Record<Media.JobKind, string> = {
   image: "Image",
   video: "Animate",
   cutout: "Cutout",
+  upscale: "Upscale",
   voice: "Voice",
   caption: "Caption",
   chat: "Chat",
@@ -113,9 +139,15 @@ export const IMAGE_SIZES: Record<
 export const IMAGE_UPSCALE_LONG_SIDE = 1920
 
 /**
+ * How far an image's shape may be from an aspect and still count as it when upscaled: 3%. The Image form's
+ * sizes are on a 32px grid and so a little off their ratio (1280 × 736 is 1.74, 16:9 is 1.78).
+ */
+export const IMAGE_UPSCALE_ASPECT_TOLERANCE = 0.03
+
+/**
  * An upscaled image's size per aspect, as `[width, height]`: the exact ratio at `IMAGE_UPSCALE_LONG_SIDE`.
- * The sizes the model draws at are on a 32px grid and so a little off the ratio; the upscale crops the
- * difference from the edges.
+ * An image close to one of these shapes is upscaled to it, the difference cropped from the edges
+ * (`upscaleSize`).
  */
 export const IMAGE_UPSCALE_SIZES: Record<Media.Aspect, readonly [number, number]> = {
   "1:1": [1920, 1920],
@@ -270,7 +302,13 @@ export const MOSS_EDIT_NEGATIVE = "worst quality, bad anatomy, watermark, jpeg a
  */
 export const LORA_STRENGTH = { min: 0, max: 2, step: 0.05, initial: 0.8 } as const
 
-export const MAX_REFERENCES = { image: 4, video: 1, cutout: 12, caption: 8 } as const
+export const MAX_REFERENCES = {
+  image: 4,
+  video: 1,
+  cutout: 12,
+  upscale: 12,
+  caption: 8
+} as const
 
 /**
  * The lengths the Animate form offers. MiniMax-H3 is made for up to about 15 seconds in one go.

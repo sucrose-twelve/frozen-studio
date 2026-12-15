@@ -150,7 +150,7 @@ const GALLERY_ROLES: Media.AssetRole[] = ["output", "cutout"]
 /**
  * The newest jobs with a cover each, for a page's recent strip.
  *
- * @param kinds - The kinds that page shows: the studio's modes, or captions on their own page
+ * @param kinds - The kinds that page shows: what the studio's forms make, or captions on their own page
  */
 export async function readRecentJobs(
   kinds: readonly Media.JobKind[],

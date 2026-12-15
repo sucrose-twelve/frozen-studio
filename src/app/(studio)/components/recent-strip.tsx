@@ -6,6 +6,7 @@ import {
   CircleAlert,
   CircleSlash,
   Film,
+  ImageArrowUp,
   ScanText,
   Scissors
 } from "@keyline-icons/react"
@@ -78,6 +79,10 @@ function RecentJob({
         ) : job.kind === "cutout" ? (
           <span className='bg-night/70 text-frost absolute right-1 bottom-1 grid size-5 place-items-center rounded-sm'>
             <Scissors size={11} strokeWidth={2} />
+          </span>
+        ) : job.kind === "upscale" ? (
+          <span className='bg-night/70 text-frost absolute right-1 bottom-1 grid size-5 place-items-center rounded-sm'>
+            <ImageArrowUp size={11} strokeWidth={2} />
           </span>
         ) : job.kind === "video" ? (
           // Its cover is the image it started on, if any; a video from text alone has none

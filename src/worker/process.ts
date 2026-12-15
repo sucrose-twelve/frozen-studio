@@ -15,6 +15,7 @@ import {
 import type { BuiltGraph, GraphOutput } from "@/libs/comfy/graphs/builder"
 import { buildCutoutGraph } from "@/libs/comfy/graphs/cutout"
 import { buildImageGraph } from "@/libs/comfy/graphs/image"
+import { buildUpscaleGraph } from "@/libs/comfy/graphs/upscale"
 import { placeOf } from "@/libs/lane"
 import { assetFilePath, comfyImageName, mimeTypeOf, readPngFileSize } from "@/libs/media"
 import { publishEvent } from "@/libs/queue"
@@ -47,7 +48,7 @@ export type RunControl = {
  * engines of their own, and Animate runs on sd-cli (its cut-out frames, when asked, wait for ComfyUI then).
  */
 export function runsOnComfy(params: Media.JobParams) {
-  return params.kind === "image" || params.kind === "cutout"
+  return params.kind === "image" || params.kind === "cutout" || params.kind === "upscale"
 }
 
 /**
@@ -120,7 +121,7 @@ async function collectAssets(
 
 /**
  * Runs a workflow on one ComfyUI to its end, reporting its progress as the job's, and turns the files it
- * wrote into asset rows (not yet saved). Image and cutout jobs run their whole job this way; an Animate job
+ * wrote into asset rows (not yet saved). Image, cutout and upscale jobs run their whole job this way; an Animate job
  * cuts its frames out with it.
  *
  * @param frameSize - The size of a video the workflow saves, which no file header says; `null` for none
@@ -210,6 +211,13 @@ export async function processJob(job: Job, control: RunControl) {
       if (!reference) throw new Error("A cutout job needs an image")
 
       built = buildCutoutGraph({ jobId: job.id, reference, models })
+      break
+    }
+    case "upscale": {
+      const [reference] = references
+      if (!reference) throw new Error("An upscale job needs an image")
+
+      built = buildUpscaleGraph({ jobId: job.id, reference, params: job.params, models })
       break
     }
   }

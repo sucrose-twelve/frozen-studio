@@ -28,8 +28,8 @@ v4 differences from v3 (don't use the v3 forms):
   (throw).
 - One schema serves both client (react-hook-form resolver) and server (action) — import
   the same validator. Job forms live in `actions/jobs/validator.zod.ts`: one validator per
-  kind (`imageValidator`, `cutoutValidator`, `voiceValidator`) and `jobValidator`, their
-  discriminated union on `kind`, which is what `createJob` parses.
+  kind (`imageValidator`, `cutoutValidator`, `upscaleValidator`, `voiceValidator`) and
+  `jobValidator`, their discriminated union on `kind`, which is what `createJob` parses.
 - Validators take their allowed values from `@/constants` (`z.enum(ASPECTS)`); they don't
   define lists.
 

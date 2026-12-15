@@ -1,23 +1,14 @@
-import { Film, Images } from "@keyline-icons/react"
-import { Star } from "@keyline-icons/react/fill"
 import type { Metadata } from "next"
-import Image from "next/image"
-import NextLink from "next/link"
 import { z } from "zod"
 
-import {
-  readAssetJob,
-  readGallery,
-  readVoiceGallery,
-  type GalleryItem
-} from "@/actions/jobs/read"
+import { readAssetJob, readGallery, readVoiceGallery } from "@/actions/jobs/read"
 import { GALLERY_KINDS } from "@/constants"
-import { cls } from "@/libs/utils"
+import { GalleryStoreProvider } from "@/stores/gallery"
 
-import { DeleteAssetButton } from "../components/delete-asset-button"
-import { aspectOf, isLastResultOf } from "../utils"
 import { GalleryFilters } from "./components/gallery-filters"
 import { GalleryLoader } from "./components/gallery-loader"
+import { GallerySelectionBar } from "./components/gallery-selection-bar"
+import { GalleryTile } from "./components/gallery-tile"
 import { GalleryViewer } from "./components/gallery-viewer"
 import { VoiceCard } from "./components/voice-card"
 import { queryValidator, type QueryValidator } from "./validator.nuqs"
@@ -41,98 +32,13 @@ function viewerHref(query: QueryValidator, assetId: string) {
 }
 
 /**
- * One picture: a link that opens it in the viewer, with a button over its corner that deletes this picture
- * alone (`DeleteAssetButton`), not its whole job. The link replaces the history entry and keeps the scroll,
- * so closing the viewer is where it was. A picture whose job made more than one (of its role) shows how
- * many in its top-left corner: the viewer pages through them all.
- *
- * The tile is one item of a justified row (see `Gallery`): it starts `--row-height` tall at its own
- * aspect, and grows by its aspect too, so every tile of a row ends up the same height and the row fills
- * the width exactly.
- *
- * The button sits beside the link, not inside it: a button in a link is not valid, and its press would
- * follow the link. It shows on hover or keyboard focus, and always where there is no hover (touch).
- */
-function GalleryTile({ item, href }: Readonly<{ item: GalleryItem; href: string }>) {
-  const { asset } = item
-  const aspect = aspectOf(asset)
-
-  return (
-    <li
-      className='group relative'
-      style={{ flexGrow: aspect, flexBasis: `calc(var(--row-height) * ${aspect})` }}>
-      <NextLink
-        href={href}
-        replace
-        scroll={false}
-        prefetch={false}
-        style={{ aspectRatio: aspect }}
-        className={cls(
-          "relative block w-full overflow-hidden rounded-sm",
-          asset.role === "cutout" ? "use-checkerboard" : "bg-surface-secondary"
-        )}>
-        {asset.kind === "video" ? (
-          <>
-            {/* Only the metadata loads, and the fragment puts the first frame on screen */}
-            <video
-              src={`${asset.url}#t=0.1`}
-              preload='metadata'
-              muted
-              playsInline
-              aria-label={item.prompt || "Result"}
-              className='size-full object-cover transition-[scale] duration-300 ease-in-out group-hover:scale-101'
-            />
-            <span className='bg-night/70 text-frost absolute bottom-2 left-2 grid size-7 place-items-center rounded-sm'>
-              <Film size={14} strokeWidth={1.75} aria-hidden />
-            </span>
-          </>
-        ) : (
-          <Image
-            src={asset.url}
-            alt={item.prompt || "Result"}
-            width={asset.width}
-            height={asset.height}
-            // A row grows past `--row-height` to fill the width, but rarely past 1.5 times it
-            sizes={`${Math.ceil(aspect * 360)}px`}
-            quality={75}
-            className='size-full object-cover transition-[scale] duration-300 ease-in-out group-hover:scale-101'
-          />
-        )}
-
-        {item.setSize > 1 ? (
-          <span className='bg-night/70 text-frost absolute top-2 left-2 inline-flex h-7 items-center gap-1 rounded-sm px-2 text-xs font-medium tabular-nums'>
-            <Images size={14} strokeWidth={1.75} aria-hidden />
-            {item.setSize}
-            <span className='sr-only'>images</span>
-          </span>
-        ) : null}
-
-        {asset.isFavorite ? (
-          <span className='bg-night/70 text-warning absolute top-2 right-2 grid size-7 place-items-center rounded-sm'>
-            <Star size={14} />
-          </span>
-        ) : null}
-      </NextLink>
-
-      <div className='absolute right-2 bottom-2 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100'>
-        <DeleteAssetButton
-          asset={asset}
-          isLastResult={isLastResultOf(asset, {
-            outputs: item.setSize,
-            results: item.jobResults
-          })}
-          className='bg-night/75 text-frost hover:bg-night rounded-sm'
-        />
-      </div>
-    </li>
-  )
-}
-
-/**
  * The finished results of one kind, newest first, loading the next page as the end comes into view.
  * Pictures are justified rows, and one opens in a viewer over the list (`?asset=`). Voice clips are
  * cards, one per job, since a job's clips are one script read in one voice: a card opens the viewer with
  * its first clip, and the viewer lists them all.
+ *
+ * Pictures can be ticked and deleted together (`GallerySelectionBar`); what is ticked is forgotten when
+ * the filters change.
  *
  * The rows are plain flex wrapping, no measuring: each tile grows in proportion to its aspect, so a row's
  * tiles share one height and keep their shape at any width. The `::after` takes the free space of the last
@@ -164,7 +70,7 @@ export default async function Gallery({ searchParams }: NextSearchParams) {
             {page.count === 1 ? `1 ${noun}` : `${page.count} ${noun}s`}.{" "}
             {isVoice
               ? "Open one to play its clips, reroll it or reuse its settings; hover one to delete it."
-              : "Open one to reroll it, reuse its settings, or send it on; hover one to delete it."}
+              : "Open one to reroll it, reuse its settings, or send it on; hover one to delete it, or tick several to delete them together."}
           </p>
         </div>
         <GalleryFilters />
@@ -190,15 +96,18 @@ export default async function Gallery({ searchParams }: NextSearchParams) {
           ))}
         </ul>
       ) : (
-        <ul className='flex flex-wrap gap-1 [--row-height:20rem] after:grow-1000000'>
-          {results.page.data.map((item) => (
-            <GalleryTile
-              key={item.asset.id}
-              item={item}
-              href={viewerHref(query, item.asset.id)}
-            />
-          ))}
-        </ul>
+        <GalleryStoreProvider key={`${query.kind}:${query.favorites}`}>
+          <ul className='flex flex-wrap gap-1 [--row-height:20rem] after:grow-1000000'>
+            {results.page.data.map((item) => (
+              <GalleryTile
+                key={item.asset.id}
+                item={item}
+                href={viewerHref(query, item.asset.id)}
+              />
+            ))}
+          </ul>
+          <GallerySelectionBar ids={results.page.data.map((item) => item.asset.id)} />
+        </GalleryStoreProvider>
       )}
 
       <GalleryLoader hasMore={page.nextPage !== null} />

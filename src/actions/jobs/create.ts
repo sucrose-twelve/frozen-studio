@@ -19,7 +19,8 @@ import {
   toCaptionParams,
   toImageParams,
   toVideoParams,
-  toVoiceParams
+  toVoiceParams,
+  upscaleSize
 } from "@/libs/job"
 import { modelsOn } from "@/libs/place"
 import { enqueueJobs, readEngineStatus } from "@/libs/queue"
@@ -69,8 +70,8 @@ async function saveAndEnqueue(drafts: Draft[]) {
 }
 
 /**
- * Queues what a studio form asks for: one image, video or voice job, or one cutout or caption job per
- * image.
+ * Queues what a studio form asks for: one image, video or voice job, or one cutout, upscale or caption job
+ * per image.
  *
  * @param input - A form's values; see `jobValidator`
  * @returns The new job ids, field `errors` for an invalid form, or a `message` when the job can't run
@@ -89,9 +90,15 @@ export async function createJob(input: unknown) {
   if (isPausedKind(data.kind)) return { ok: false as const, message: PAUSED_NOTE }
 
   const referenceIds = "references" in data ? [...new Set(data.references)] : []
+  let found: { id: string; kind: Media.AssetKind; width: number; height: number }[] = []
   if (referenceIds.length > 0) {
-    const found = await db
-      .select({ id: schema.assets.id, kind: schema.assets.kind })
+    found = await db
+      .select({
+        id: schema.assets.id,
+        kind: schema.assets.kind,
+        width: schema.assets.width,
+        height: schema.assets.height
+      })
       .from(schema.assets)
       .where(inArray(schema.assets.id, referenceIds))
 
@@ -175,6 +182,23 @@ export async function createJob(input: unknown) {
         references: [assetId]
       }))
       break
+    case "upscale":
+      // Every id was found above, as an image, so each makes a job; the size is the image's own
+      drafts = data.references.flatMap((assetId): Draft[] => {
+        const image = found.find((asset) => asset.id === assetId)
+        if (!image) return []
+
+        const [width, height] = upscaleSize(image.width, image.height)
+        return [
+          {
+            kind: "upscale",
+            prompt: "",
+            params: { kind: "upscale", width, height },
+            references: [assetId]
+          }
+        ]
+      })
+      break
     case "voice": {
       const result = toVoiceParams(data, engine?.models ?? null)
       if (!result.ok) return { ok: false as const, message: result.message }
@@ -223,7 +247,7 @@ export async function createJob(input: unknown) {
 
 /**
  * Queues a copy of a job with a new seed: the same prompt, settings and references, a different roll.
- * Cutout and caption jobs have no seed, and run again as they were.
+ * Cutout, upscale and caption jobs have no seed, and run again as they were.
  *
  * @param input - `{ id }` of the job to repeat
  * @returns The new job's id, or a `message` when the job is gone

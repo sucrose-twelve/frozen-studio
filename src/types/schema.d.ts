@@ -1,12 +1,18 @@
 declare namespace Media {
   export type JobKind =
-    "image" | "video" | "cutout" | "voice" | "caption" | "chat" | "speech"
+    "image" | "video" | "cutout" | "upscale" | "voice" | "caption" | "chat" | "speech"
 
   /**
-   * The kinds whose forms share the studio page. A caption job has a page of its own; a chat job (one reply)
-   * and a speech job (a reply spoken aloud) belong to the Chat page.
+   * The forms of the studio page: one per kind that makes something new, and Tools, which works on images
+   * that already exist (cutout and upscale jobs). A caption job has a page of its own; a chat job (one
+   * reply) and a speech job (a reply spoken aloud) belong to the Chat page.
    */
-  export type StudioMode = Exclude<JobKind, "caption" | "chat" | "speech">
+  export type StudioMode = "image" | "video" | "voice" | "tools"
+
+  /**
+   * What the Tools form does to the images it is given: one kind of job per tool.
+   */
+  export type ImageTool = Extract<JobKind, "cutout" | "upscale">
 
   export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "canceled"
 
@@ -83,12 +89,6 @@ declare namespace Media {
     lora?: { name: string; strength: number } | null
     seed: number
     shouldRemoveBackground: boolean
-    /**
-     * Redraws the result with the upscale model and scales it to `IMAGE_UPSCALE_LONG_SIDE` on its long
-     * side (`IMAGE_UPSCALE_SIZES`). `width` / `height` stay the size the model drew at. Jobs from before the
-     * option existed have none, and weren't upscaled.
-     */
-    shouldUpscale?: boolean
   }
 
   export type VideoResolution = 480 | 720
@@ -121,6 +121,16 @@ declare namespace Media {
 
   export type CutoutParams = {
     kind: "cutout"
+  }
+
+  /**
+   * An upscale job enlarges its one input image with the upscale model and brings it to `width` ×
+   * `height` (`upscaleSize`), the size its file comes out at.
+   */
+  export type UpscaleParams = {
+    kind: "upscale"
+    width: number
+    height: number
   }
 
   /**
@@ -271,6 +281,7 @@ declare namespace Media {
     | ImageParams
     | VideoParams
     | CutoutParams
+    | UpscaleParams
     | VoiceParams
     | CaptionParams
     | ChatParams

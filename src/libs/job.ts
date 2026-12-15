@@ -7,15 +7,16 @@ import type {
   VoiceValidator
 } from "@/actions/jobs/validator.zod"
 import {
+  ASPECTS,
   CAPTION_MODE_LABELS,
   CAPTION_STYLE_LABELS,
   IMAGE_SAMPLER_LABELS,
   IMAGE_SIZES,
+  IMAGE_UPSCALE_ASPECT_TOLERANCE,
   IMAGE_UPSCALE_LONG_SIDE,
   IMAGE_UPSCALE_SIZES,
   PAUSED_KINDS,
   SPEECH_LANGUAGE_LABELS,
-  STUDIO_MODES,
   VIDEO_SETTINGS
 } from "@/constants"
 
@@ -31,10 +32,42 @@ export function isPausedKind(kind: Media.JobKind) {
 }
 
 /**
- * Whether a kind of job is one of the studio page's modes, rather than Caption's or the Chat page's.
+ * The studio form a kind of job is made with: its own for what makes something new, Tools for what works on
+ * an existing image. `null` for the kinds of Caption's and the Chat page's.
  */
-export function isStudioMode(kind: Media.JobKind): kind is Media.StudioMode {
-  return (STUDIO_MODES as readonly Media.JobKind[]).includes(kind)
+export function studioModeOf(kind: Media.JobKind): Media.StudioMode | null {
+  switch (kind) {
+    case "image":
+    case "video":
+    case "voice":
+      return kind
+    case "cutout":
+    case "upscale":
+      return "tools"
+    default:
+      return null
+  }
+}
+
+/**
+ * The size an image is upscaled to, as `[width, height]`, with `IMAGE_UPSCALE_LONG_SIDE` on its long side.
+ * An image within `IMAGE_UPSCALE_ASPECT_TOLERANCE` of one of the aspects gets that aspect exactly (a 16:9
+ * result of the Image form comes out as 1920 × 1080); any other keeps its own shape.
+ */
+export function upscaleSize(width: number, height: number): readonly [number, number] {
+  const ratio = width / height
+  const aspect = ASPECTS.find((value) => {
+    const [aspectWidth, aspectHeight] = IMAGE_UPSCALE_SIZES[value]
+    return (
+      Math.abs(ratio / (aspectWidth / aspectHeight) - 1) <= IMAGE_UPSCALE_ASPECT_TOLERANCE
+    )
+  })
+  if (aspect) return IMAGE_UPSCALE_SIZES[aspect]
+
+  const long = IMAGE_UPSCALE_LONG_SIDE
+  return width >= height
+    ? [long, Math.round((long * height) / width)]
+    : [Math.round((long * width) / height), long]
 }
 
 /**
@@ -67,8 +100,7 @@ export function toImageParams(input: ImageValidator): Media.ImageParams {
     sampler: input.sampler,
     lora: input.lora ? { name: input.lora, strength: input.loraStrength } : null,
     seed: input.seed ?? randomSeed(),
-    shouldRemoveBackground: input.shouldRemoveBackground,
-    shouldUpscale: input.shouldUpscale
+    shouldRemoveBackground: input.shouldRemoveBackground
   }
 }
 
@@ -192,14 +224,10 @@ export function toCaptionParams(
 export function jobDetails(prompt: string, params: Media.JobParams): string[] {
   switch (params.kind) {
     case "image": {
-      const drawn =
+      const size =
         params.width && params.height
           ? `${params.width} × ${params.height}`
           : "Size of the first reference"
-      const upscaled = params.aspect
-        ? IMAGE_UPSCALE_SIZES[params.aspect].join(" × ")
-        : `${IMAGE_UPSCALE_LONG_SIDE} px long side`
-      const size = params.shouldUpscale ? `${drawn} → ${upscaled}` : drawn
       const images = params.count === 1 ? "1 image" : `${params.count} images`
       const sampler = params.sampler
         ? IMAGE_SAMPLER_LABELS[params.sampler]
@@ -245,6 +273,8 @@ export function jobDetails(prompt: string, params: Media.JobParams): string[] {
       ]
     case "cutout":
       return ["Background removal"]
+    case "upscale":
+      return ["Upscale", `To ${params.width} × ${params.height}`]
     case "chat":
       return [
         modelLabel(params.model),

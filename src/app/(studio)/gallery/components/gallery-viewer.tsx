@@ -177,7 +177,13 @@ function ImageView({
         {negative ? <CopyText title='Negative prompt' text={negative} /> : null}
 
         <InputImages
-          title={job.kind === "cutout" ? "Cut out from" : "References"}
+          title={
+            job.kind === "cutout"
+              ? "Cut out from"
+              : job.kind === "upscale"
+                ? "Upscaled from"
+                : "References"
+          }
           inputs={job.inputs}
         />
       </ViewerPanel>

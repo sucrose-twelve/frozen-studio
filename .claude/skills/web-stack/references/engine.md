@@ -22,8 +22,8 @@ Two processes share this repo:
 
 And five engines do the generating:
 
-- **ComfyUI**, for image and cutout jobs. It is a separate program, started by hand or by
-  `launcher/Frozen.ps1`; the worker waits for it and never starts or stops it.
+- **ComfyUI**, for image, cutout and upscale jobs. It is a separate program, started by
+  hand or by `launcher/Frozen.ps1`; the worker waits for it and never starts or stops it.
 - The **voice service** (`tts/server.py`), for voice jobs. It belongs to this project: the
   worker starts it when the first voice job arrives and stops it when it exits. See
   [the voice engine](#the-voice-engine).
@@ -82,10 +82,11 @@ publishes its text so far as `{ type: "chat", id, messageId, text }`.
    client can put the job on the canvas.
 
 `params` (`Media.JobParams`) is what actually ran, complete enough to run it again:
-"Reroll" copies it with a new seed, "Reuse settings" loads it back into the form. A cutout
-or caption job takes one image; the form queues one job per image. A voice job keeps its
-whole script in `jobs.prompt` and makes one clip per line (`scriptLines` in `@/libs/job`
-is the one place that splits it).
+"Reroll" copies it with a new seed, "Reuse settings" loads it back into the form. A
+cutout, upscale or caption job takes one image; the form queues one job per image (the
+Tools form for cutout and upscale, one tool at a time). A voice job keeps its whole script
+in `jobs.prompt` and makes one clip per line (`scriptLines` in `@/libs/job` is the one
+place that splits it).
 
 ### Running it
 
@@ -152,11 +153,12 @@ return builder.build()
 - Shared pieces live in `shared.ts`: `outputPrefix`, `loadReference` (flattens
   transparency onto white, which the models need), `removeBackground`.
 
-| File        | Builds                                                                                                                                                                                                              |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `image.ts`  | `addImage`, on the model's family: Qwen-Image 2.1 (text to image, an edit with references), MOSS-Image (text to image, an edit with its edit LoRA) or Anima (text to image). Optional LoRA, upscale and cutout copy |
-| `video.ts`  | `buildFrameCutoutGraph`: an Animate job's frames (made by sd-cli, not ComfyUI) cut out on the pod's ComfyUI, saved as role `frame`                                                                                  |
-| `cutout.ts` | BiRefNet background removal for one image                                                                                                                                                                           |
+| File         | Builds                                                                                                                                                                                                            |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `image.ts`   | `addImage`, on the model's family: Qwen-Image 2.1 (text to image, an edit with references), MOSS-Image (text to image, an edit with its edit LoRA) or Anima (text to image). Optional LoRA and cutout copy        |
+| `video.ts`   | `buildFrameCutoutGraph`: an Animate job's frames (made by sd-cli, not ComfyUI) cut out on the pod's ComfyUI, saved as role `frame`                                                                                |
+| `cutout.ts`  | BiRefNet background removal for one image                                                                                                                                                                         |
+| `upscale.ts` | One image enlarged with the upscale model (4x-AnimeSharp), then Lanczos to `params.width` × `params.height` (`upscaleSize`: 1920 px on the long side, an aspect close to the image's exactly). Keeps transparency |
 
 Rules that keep them honest:
 
@@ -504,12 +506,12 @@ file stay on the PC; the pod runs a ComfyUI, the caption service and llama-serve
 
 - **Each job runs on one side** (`Engine.Place`, `placeOf` in `worker/place.ts`):
 
-  | Kind               | Where                                                                                                                                                                                |
-  | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-  | Voice, Cutout      | This PC only                                                                                                                                                                         |
-  | Image, Caption     | Either: `ImageParams.place` / `CaptionParams.place`, from the form's "Run on" switch (`PlaceSwitch`, remembered per form in the browser by `usePlace`); none (an old job) is this PC |
-  | Animate, Chat      | The pod only                                                                                                                                                                         |
-  | A message's speech | This PC, after the pod's chat model translates it (`needsPod`)                                                                                                                       |
+  | Kind                   | Where                                                                                                                                                                                |
+  | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+  | Voice, Cutout, Upscale | This PC only                                                                                                                                                                         |
+  | Image, Caption         | Either: `ImageParams.place` / `CaptionParams.place`, from the form's "Run on" switch (`PlaceSwitch`, remembered per form in the browser by `usePlace`); none (an old job) is this PC |
+  | Animate, Chat          | The pod only                                                                                                                                                                         |
+  | A message's speech     | This PC, after the pod's chat model translates it (`needsPod`)                                                                                                                       |
 
   The status carries both sides: `models` / `memory` / `isComfyOnline` are this PC's,
   `podEngine` the pod's (`modelsOn(engine, place)` in `libs/place.ts` picks one). Every

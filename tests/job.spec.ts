@@ -43,8 +43,7 @@ if (!model || !textEncoder) {
     lora: null,
     loraStrength: LORA_STRENGTH.initial,
     seed: null,
-    shouldRemoveBackground: false,
-    shouldUpscale: false
+    shouldRemoveBackground: false
   })
   console.log(result.ok ? `Queued job ${result.ids[0]}` : result.message)
 }

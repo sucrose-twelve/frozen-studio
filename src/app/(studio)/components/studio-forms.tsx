@@ -1,16 +1,16 @@
 "use client"
 
-import { FilmSparkles, ImageSparkles, Mic, Scissors } from "@keyline-icons/react"
+import { FilmSparkles, ImageSparkles, Mic, PencilRuler2 } from "@keyline-icons/react"
 import { useCallback, useEffect } from "react"
 
 import { JOB_KIND_LABELS } from "@/constants"
 import { useStore } from "@/hooks"
-import { isPausedKind, isStudioMode } from "@/libs/job"
+import { isPausedKind, studioModeOf } from "@/libs/job"
 
 import { useStudioQuery } from "../hooks/use-studio-query"
-import { CutoutForm } from "./cutout-form"
 import { ImageForm } from "./image-form"
 import { KindSwitch, type KindItem } from "./kind-switch"
+import { ToolsForm } from "./tools-form"
 import { VideoForm } from "./video-form"
 import { VoiceForm } from "./voice-form"
 
@@ -28,10 +28,13 @@ const MAKER_MODES: KindItem<Media.StudioMode>[] = [
   { id: "voice", label: JOB_KIND_LABELS.voice, Icon: Mic }
 ]
 
-const CUTOUT_MODE: KindItem<Media.StudioMode> = {
-  id: "cutout",
-  label: JOB_KIND_LABELS.cutout,
-  Icon: Scissors
+/**
+ * The form that works on images that already exist (remove the background, upscale), shown as an icon.
+ */
+const TOOLS_MODE: KindItem<Media.StudioMode> = {
+  id: "tools",
+  label: "Tools",
+  Icon: PencilRuler2
 }
 
 /**
@@ -46,7 +49,7 @@ export function StudioForms() {
   const prefill = useStore((state) => state.prefill)
   // A paused mode can still be asked for by its URL (an old link, a video job's page): the Image form
   // shows instead
-  const mode = isPausedKind(query.mode) ? "image" : query.mode
+  const mode = query.mode === "video" && isPausedKind("video") ? "image" : query.mode
 
   const handleModeChange = useCallback(
     (next: Media.StudioMode) => void setMode(next),
@@ -54,9 +57,8 @@ export function StudioForms() {
   )
 
   useEffect(() => {
-    if (prefill && isStudioMode(prefill.kind) && !isPausedKind(prefill.kind)) {
-      void setMode(prefill.kind)
-    }
+    const next = prefill ? studioModeOf(prefill.kind) : null
+    if (prefill && next && !isPausedKind(prefill.kind)) void setMode(next)
   }, [prefill, setMode])
 
   return (
@@ -65,7 +67,7 @@ export function StudioForms() {
         <KindSwitch
           label='Mode'
           items={MAKER_MODES}
-          tool={CUTOUT_MODE}
+          tool={TOOLS_MODE}
           value={mode}
           onChange={handleModeChange}
         />
@@ -78,8 +80,8 @@ export function StudioForms() {
         <div hidden={mode !== "video"} className='h-full'>
           <VideoForm isActive={mode === "video"} />
         </div>
-        <div hidden={mode !== "cutout"} className='h-full'>
-          <CutoutForm isActive={mode === "cutout"} />
+        <div hidden={mode !== "tools"} className='h-full'>
+          <ToolsForm isActive={mode === "tools"} />
         </div>
         <div hidden={mode !== "voice"} className='h-full'>
           <VoiceForm isActive={mode === "voice"} />
