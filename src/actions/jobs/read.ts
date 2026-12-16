@@ -5,7 +5,7 @@ import { ACTIVE_JOB_STATUSES, GALLERY_PAGE_SIZE, RECENT_JOBS } from "@/constants
 import { db, schema } from "@/drizzle"
 import { assetColumns, jobColumns } from "@/drizzle/table-columns"
 import { lastPageOf, toPagination } from "@/drizzle/utils"
-import { jobDetails, scriptLines } from "@/libs/job"
+import { scriptLines } from "@/libs/job"
 import { briefPlace } from "@/libs/lane"
 import { assetFileName } from "@/libs/media"
 import { voiceLabel } from "@/libs/voice-model"
@@ -192,7 +192,7 @@ export async function readRecentJobs(
 export type ActiveJob = Engine.JobBrief & { status: Media.JobStatus }
 
 /**
- * Every job the worker still has to finish, oldest first: the job toasts a page opens with.
+ * Every job the worker still has to finish, oldest first: what the store a page opens with knows of them.
  */
 export async function readActiveJobs(): Promise<ActiveJob[]> {
   const jobs = await db
@@ -205,7 +205,6 @@ export async function readActiveJobs(): Promise<ActiveJob[]> {
     id: job.id,
     kind: job.kind,
     status: job.status,
-    details: jobDetails(job.prompt, job.params),
     place: briefPlace(job.params)
   }))
 }

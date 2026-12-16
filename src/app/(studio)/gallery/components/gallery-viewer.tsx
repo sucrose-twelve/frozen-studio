@@ -8,7 +8,6 @@ import { useCallback, useMemo, useState } from "react"
 
 import type { AssetView, JobDetail } from "@/actions/jobs/read"
 import { JOB_KIND_LABELS } from "@/constants"
-import { loraLabel } from "@/libs/image-model"
 import { scriptLines } from "@/libs/job"
 import { modelLabel } from "@/libs/model-name"
 import { cls } from "@/libs/utils"
@@ -139,18 +138,7 @@ function ImageView({
   )
   const asset = slides[index] ?? slides[0]
 
-  const tags = useMemo(() => {
-    if (!asset) return []
-
-    const params = job.params
-    const list: string[] = []
-    if (params.kind === "image") {
-      list.push(modelLabel(params.model))
-      if (params.lora) list.push(loraLabel(params.lora.name))
-    }
-
-    return [...list, ...resultFacts(job, asset)]
-  }, [job, asset])
+  const tags = useMemo(() => (asset ? resultFacts(job, asset) : []), [job, asset])
 
   if (!asset) return null
 
@@ -196,13 +184,7 @@ function ImageView({
  * sprite sheet builder when the job saved its frames.
  */
 function VideoView({ job, video }: Readonly<{ job: JobDetail; video: AssetView }>) {
-  const facts = useMemo(
-    () => [
-      ...(job.params.kind === "video" ? [modelLabel(job.params.model)] : []),
-      ...resultFacts(job, video)
-    ],
-    [job, video]
-  )
+  const facts = useMemo(() => resultFacts(job, video), [job, video])
 
   return (
     <>

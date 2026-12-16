@@ -13,7 +13,7 @@ import {
 } from "@/constants"
 import { POD } from "@/constants/env"
 import { db, schema } from "@/drizzle"
-import { isPausedKind, jobDetails, randomSeed } from "@/libs/job"
+import { isPausedKind, randomSeed } from "@/libs/job"
 import { enqueueJobs, readEngineStatus } from "@/libs/queue"
 
 import { characterValues } from "../utils"
@@ -79,12 +79,9 @@ async function queueReply(chat: Chat, parentId: string) {
     return job.id
   })
 
-  await enqueueJobs(
-    [{ id: jobId, kind: "chat", details: jobDetails("", params), params }],
-    {
-      isUrgent: true
-    }
-  )
+  await enqueueJobs([{ id: jobId, kind: "chat", params }], {
+    isUrgent: true
+  })
   return jobId
 }
 
@@ -332,12 +329,9 @@ export async function speakMessage(input: unknown) {
     .update(schema.chatMessages)
     .set({ speechJobId: jobId, speechText: null })
     .where(eq(schema.chatMessages.id, parsed.data.id))
-  await enqueueJobs(
-    [{ id: jobId, kind: "speech", details: jobDetails("", params), params }],
-    {
-      isUrgent: true
-    }
-  )
+  await enqueueJobs([{ id: jobId, kind: "speech", params }], {
+    isUrgent: true
+  })
 
   return { ok: true as const, jobId }
 }
@@ -399,12 +393,9 @@ export async function createVoiceSample(input: unknown) {
     chatModel: null
   }
   const jobId = await queueSpeech(params)
-  await enqueueJobs(
-    [{ id: jobId, kind: "speech", details: jobDetails("", params), params }],
-    {
-      isUrgent: true
-    }
-  )
+  await enqueueJobs([{ id: jobId, kind: "speech", params }], {
+    isUrgent: true
+  })
 
   return { ok: true as const, jobId }
 }

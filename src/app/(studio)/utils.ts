@@ -16,6 +16,8 @@ import {
   VOICE_CUSTOM,
   VOICE_PRESETS
 } from "@/constants"
+import { loraLabel } from "@/libs/image-model"
+import { modelLabel } from "@/libs/model-name"
 import { formatElapsed } from "@/libs/utils"
 import { voiceLabel } from "@/libs/voice-model"
 
@@ -108,11 +110,18 @@ export function parseSeed(text: string) {
 }
 
 /**
- * The facts worth a chip under a result: its size, the settings that shaped it, the seed and the run time.
+ * The facts worth a chip under a result: the model (and LoRA) it was made with, its size, the settings that
+ * shaped it, the seed and the run time.
  */
 export function resultFacts(job: JobDetail, asset: AssetView) {
-  const facts = [`${asset.width} × ${asset.height}`]
   const params = job.params
+  const facts = [
+    ...(params.kind === "image" || params.kind === "video"
+      ? [modelLabel(params.model)]
+      : []),
+    ...(params.kind === "image" && params.lora ? [loraLabel(params.lora.name)] : []),
+    `${asset.width} × ${asset.height}`
+  ]
 
   if (params.kind === "image") {
     facts.push(`${params.steps} steps · CFG ${params.cfg}`)

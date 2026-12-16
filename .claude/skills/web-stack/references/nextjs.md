@@ -102,7 +102,7 @@ Only for responses that aren't UI:
 - `app/layout.tsx` — `<html class='dark' data-theme='dark'>`, the fonts, `NuqsAdapter`,
   `Toaster`.
 - `app/(studio)/layout.tsx` — reads the engine status and the active jobs, mounts the
-  store, the event stream, the job toasts and the header.
+  store, the event stream and the header.
 - `app/error.tsx`, `app/not-found.tsx` — full-page fallbacks in the app's look.
 
 ## Navigation

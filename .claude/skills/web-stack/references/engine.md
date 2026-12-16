@@ -446,9 +446,11 @@ seed, sample). Both kinds are `RPUSH`ed like a reply.
   reloading) and about one second of compute per second of audio. The next reply then
   reloads the chat model.
 
-Chat and speech jobs (`CHAT_JOB_KINDS`) stay out of the studio's job UI: no toast
-(`job-toasts.tsx` skips them), no refresh of other pages when one ends (`job-events.tsx`),
-no recent strip and no gallery. A failed reply or speech shows its error on its message.
+Chat and speech jobs (`CHAT_JOB_KINDS`) stay out of the studio's job UI: no refresh of
+other pages when one ends (`job-events.tsx`), no recent strip and no gallery. Jobs have no
+toasts: a job that waits or runs shows on the studio's canvas (`JobProgress`: its
+settings, progress, prompt, and dots that pulse while it runs). A failed reply or speech
+shows its error on its message.
 
 ### Adding a kind of job
 

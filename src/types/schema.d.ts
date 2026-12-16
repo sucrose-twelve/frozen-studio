@@ -480,15 +480,15 @@ declare namespace Engine {
   }
 
   /**
-   * What a browser needs to show a job before it has loaded the job itself: its kind, and a few lines
-   * about its settings (`jobDetails`).
+   * What a browser hears about a job when it is queued, before it has loaded the job itself: its kind,
+   * and where it runs.
    */
   export type JobBrief = {
     id: string
     kind: Media.JobKind
-    details: string[]
     /**
-     * Where it runs, for its toast: `null` without a pod set up, where everything runs on this PC.
+     * Where it runs, for the canvas while it waits or runs (`JobProgress`): `null` without a pod set up,
+     * where everything runs on this PC.
      */
     place: Place | null
   }

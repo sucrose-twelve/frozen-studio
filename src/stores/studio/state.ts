@@ -6,8 +6,8 @@ import type { AssetView, JobDetail } from "@/actions/jobs/read"
  * What the event stream has said about a job since the page rendered. `status` is unset until a status event
  * arrives, in which case the status the server rendered still stands.
  *
- * `brief` names the job for its toast: it comes with the queued event, or from the server for a job that
- * was already active when the page rendered.
+ * `brief` names the job before its page loads it (its kind, where it runs): it comes with the queued event,
+ * or from the server for a job that was already active when the page rendered.
  */
 export type JobLive = {
   status?: Media.JobStatus

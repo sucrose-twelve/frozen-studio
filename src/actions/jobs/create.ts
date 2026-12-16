@@ -14,7 +14,6 @@ import {
 } from "@/libs/image-model"
 import {
   isPausedKind,
-  jobDetails,
   randomSeed,
   toCaptionParams,
   toImageParams,
@@ -62,7 +61,6 @@ async function saveAndEnqueue(drafts: Draft[]) {
     ids.map((id, index) => ({
       id,
       kind: drafts[index].kind,
-      details: jobDetails(drafts[index].prompt, drafts[index].params),
       params: drafts[index].params
     }))
   )

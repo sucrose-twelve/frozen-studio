@@ -29,6 +29,7 @@ if (!model || !textEncoder) {
 } else {
   const result = await createJob({
     kind: "image",
+    place: "local",
     prompt,
     negative: "",
     references: [],

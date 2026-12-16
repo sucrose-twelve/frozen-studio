@@ -66,8 +66,8 @@ function ServiceRow({
 
 /**
  * The header's status chip: online while the worker reports, offline when it doesn't. Pressing it lists
- * every program behind the app and how each is doing. Jobs aren't shown here; they have their toasts
- * (`JobToasts`).
+ * every program behind the app and how each is doing. Jobs aren't shown here: the studio's canvas shows the
+ * one that is running (`JobProgress`), and its strip the rest.
  */
 export function EngineStatus() {
   const engine = useEngine()

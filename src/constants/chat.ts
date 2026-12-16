@@ -89,7 +89,7 @@ export const CHAT_SAVE_INTERVAL_MS = 1_000
 
 /**
  * The jobs that belong to the Chat page: a reply, and a reply spoken aloud. They show there, as they happen,
- * and not as toasts.
+ * and not in the studio.
  */
 export const CHAT_JOB_KINDS = [
   "chat",

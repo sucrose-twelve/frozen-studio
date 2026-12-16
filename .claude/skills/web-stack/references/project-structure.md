@@ -40,7 +40,7 @@ src/
 │   ├── (studio)/         The app's one route group: / (studio), /caption, /chat (and /chat/characters/[id]) and /gallery
 │   ├── api/              Route Handlers for non-UI responses: events (SSE), media/[id], uploads
 │   └── error.tsx, not-found.tsx, layout.tsx
-├── components/           Shared UI used by 2+ routes or by the layout (site-header, engine-status, job-events, job-toasts)
+├── components/           Shared UI used by 2+ routes or by the layout (site-header, engine-status, job-events)
 ├── constants/            Value lists + labels (media.ts), Redis keys and engine settings (engine.ts), metadata, fonts; env/
 ├── drizzle/              db client, schema/*.schema.ts, relations, types, table-columns, migrations, utils
 ├── hooks/                Shared client hooks, re-exported from hooks/index.ts

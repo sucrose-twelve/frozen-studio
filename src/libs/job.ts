@@ -216,8 +216,8 @@ export function toCaptionParams(
 }
 
 /**
- * A few short lines about what a job will make and with what, for its toast. The prompt is left out: it can
- * run to paragraphs. Four lines at most, so the toast stays within five with its progress line.
+ * A few short facts about what a job will make and with what, shown as chips while it waits or runs
+ * (`JobProgress`). The prompt is left out: it can run to paragraphs, and is shown on its own.
  *
  * @param prompt - Only read for a voice job, whose script's lines are counted
  */

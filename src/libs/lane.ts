@@ -30,7 +30,8 @@ export function placeOf(params: Media.JobParams): Engine.Place {
 }
 
 /**
- * Where a job runs as its toast says it: `null` without a pod set up, where it could only be this PC.
+ * Where a job runs as the canvas says it while it waits or runs: `null` without a pod set up, where it could
+ * only be this PC.
  */
 export function briefPlace(params: Media.JobParams): Engine.Place | null {
   return isPodMode ? placeOf(params) : null
