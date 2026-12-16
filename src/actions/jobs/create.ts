@@ -181,6 +181,9 @@ export async function createJob(input: unknown) {
       }))
       break
     case "upscale":
+      if (data.place === "pod" && !POD.url)
+        return { ok: false as const, message: NO_POD_NOTE }
+
       // Every id was found above, as an image, so each makes a job; the size is the image's own
       drafts = data.references.flatMap((assetId): Draft[] => {
         const image = found.find((asset) => asset.id === assetId)
@@ -191,7 +194,7 @@ export async function createJob(input: unknown) {
           {
             kind: "upscale",
             prompt: "",
-            params: { kind: "upscale", width, height },
+            params: { kind: "upscale", width, height, place: data.place },
             references: [assetId]
           }
         ]

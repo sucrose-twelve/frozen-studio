@@ -219,7 +219,10 @@ async function checkComfy(place: Engine.Place, now: number) {
   const comfy = state.comfy[place]
   const wasOnline = comfy.isOnline
   const isUp = await isComfyOnline(place)
-  comfy.misses = isUp ? 0 : comfy.misses + 1
+  // A check held up behind a file crossing the tunnel isn't a miss: otherwise a long upload uses up
+  // `POD_COMFY_MISSES` and the pod's ComfyUI reads offline the moment it is done
+  const isHeldUp = place === "pod" && isPodTransferring()
+  comfy.misses = isUp ? 0 : isHeldUp ? comfy.misses : comfy.misses + 1
 
   // The pod's ComfyUI keeps its last answer while it may only be busy: loading a large model
   // (`POD_COMFY_MISSES`), or behind a file crossing the tunnel, which holds up the check. Not once the pod

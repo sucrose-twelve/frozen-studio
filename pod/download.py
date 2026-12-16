@@ -26,10 +26,14 @@ MODELS_ROOT = Path(os.environ.get("FROZEN_MODELS", "/workspace_global/frozen/mod
 
 # name -> (repository, files: list of (path in the repository or None for all of it, folder under MODELS_ROOT))
 MODELS = {
+    # The model itself is the uncensored Omni merge, the same file the PC runs, so both sides draw alike
     "qwen-image": (
+        "chatrlabs/Qwen-Image-2.1-Uncensored-Omni-Quantized",
+        [("qwen-image-2.1-step90000-FP8-comfy.safetensors", "comfyui/diffusion_models")],
+    ),
+    "qwen-image-parts": (
         "Comfy-Org/Qwen-Image-2.1",
         [
-            ("qwen_image_2.1_bf16.safetensors", "comfyui/diffusion_models"),
             ("qwen3vl_8b_bf16.safetensors", "comfyui/text_encoders"),
             ("qwen_image_2.1_vae_bf16.safetensors", "comfyui/vae"),
         ],

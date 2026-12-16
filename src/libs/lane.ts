@@ -9,9 +9,9 @@ const isPodMode = POD.url !== undefined
  * Where a job's engine runs. Without a pod everything runs on this PC. With one:
  *
  * - Animate and Chat run on the pod only, where their models are
- * - Image and Caption run where their form said (`place`); jobs from before there was a choice run on
- *   this PC
- * - Voice, Cutout, Upscale and a chat message's speech run on this PC only (the speech's translation, on
+ * - Image, Caption and Upscale run where their form said (`place`); jobs from before there was a choice
+ *   run on this PC
+ * - Voice, Cutout and a chat message's speech run on this PC only (the speech's translation, on
  *   the chat model, is the pod's: see `needsPod`)
  */
 export function placeOf(params: Media.JobParams): Engine.Place {
@@ -23,6 +23,7 @@ export function placeOf(params: Media.JobParams): Engine.Place {
       return "pod"
     case "image":
     case "caption":
+    case "upscale":
       return params.place ?? "local"
     default:
       return "local"

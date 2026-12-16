@@ -508,12 +508,12 @@ file stay on the PC; the pod runs a ComfyUI, the caption service and llama-serve
 
 - **Each job runs on one side** (`Engine.Place`, `placeOf` in `worker/place.ts`):
 
-  | Kind                   | Where                                                                                                                                                                                |
-  | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-  | Voice, Cutout, Upscale | This PC only                                                                                                                                                                         |
-  | Image, Caption         | Either: `ImageParams.place` / `CaptionParams.place`, from the form's "Run on" switch (`PlaceSwitch`, remembered per form in the browser by `usePlace`); none (an old job) is this PC |
-  | Animate, Chat          | The pod only                                                                                                                                                                         |
-  | A message's speech     | This PC, after the pod's chat model translates it (`needsPod`)                                                                                                                       |
+  | Kind                    | Where                                                                                                                                                                                                        |
+  | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+  | Voice, Cutout           | This PC only                                                                                                                                                                                                 |
+  | Image, Caption, Upscale | Either: `ImageParams.place` / `CaptionParams.place` / `UpscaleParams.place`, from the form's "Run on" switch (`PlaceSwitch`, remembered per form in the browser by `usePlace`); none (an old job) is this PC |
+  | Animate, Chat           | The pod only                                                                                                                                                                                                 |
+  | A message's speech      | This PC, after the pod's chat model translates it (`needsPod`)                                                                                                                                               |
 
   The status carries both sides: `models` / `memory` / `isComfyOnline` are this PC's,
   `podEngine` the pod's (`modelsOn(engine, place)` in `libs/place.ts` picks one). Every

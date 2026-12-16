@@ -101,6 +101,7 @@ export type CutoutValidator = z.infer<typeof cutoutValidator>
 
 export const upscaleValidator = z.object({
   kind: z.literal("upscale"),
+  place,
   references: z
     .array(z.uuid())
     .min(1, { error: "Add at least one image" })

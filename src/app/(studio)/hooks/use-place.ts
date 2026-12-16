@@ -23,7 +23,7 @@ function readStoredPlace(form: string): Engine.Place | null {
  * @param form - Which form's choice, the key it is kept under
  * @param isPodMode - Whether a GPU pod is set up (`Engine.Status.isPodMode`)
  */
-export function usePlace(form: "image" | "caption", isPodMode: boolean) {
+export function usePlace(form: "image" | "caption" | "upscale", isPodMode: boolean) {
   const [place, setStoredPlace] = useState<Engine.Place>("local")
 
   useEffect(() => {

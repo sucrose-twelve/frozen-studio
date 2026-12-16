@@ -9,7 +9,7 @@ import { cls } from "@/libs/utils"
  * half the screen's rate is plenty. This only sets how smooth the motion is, not how fast: a dot's
  * brightness follows the clock (`speed`), so fewer frames make it choppier, not slower.
  */
-const FPS = 30
+const FPS = 16
 
 /**
  * Above this brightness (0–1) a dot starts to glow, more the closer it gets to 1, so a glow fades in and out
@@ -34,7 +34,7 @@ const GLOW_FROM = 0.97
 export function DottedGlowBackground({
   gap = 12,
   radius = 1.2,
-  speed = [0.12, 0.4],
+  speed = [0.2, 0.4],
   className
 }: Readonly<{
   gap?: number

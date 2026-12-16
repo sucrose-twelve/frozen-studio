@@ -15,10 +15,14 @@ import {
 import { useEngine, useStore } from "@/hooks"
 import { upscaleSize } from "@/libs/job"
 import { modelLabel } from "@/libs/model-name"
+import { modelsOn } from "@/libs/place"
 
+import { usePlace } from "../hooks/use-place"
 import { useStudioQuery } from "../hooks/use-studio-query"
+import { podModelsNote } from "../utils"
 import { FieldRow, FormSection } from "./form-parts"
 import { OptionGroup, type Option } from "./option-group"
+import { PlaceSwitch } from "./place-switch"
 import { ReferencePicker } from "./reference-picker"
 import { SubmitBar } from "./submit-bar"
 
@@ -39,9 +43,9 @@ const MISSING_MODEL_NOTES: Record<Media.ImageTool, string> = {
 
 /**
  * The Tools form: does one thing to each image added, one job per image. Remove background makes a
- * transparent copy; Upscale makes a larger one, `IMAGE_UPSCALE_LONG_SIDE` on its long side. Both run on this
- * PC. It has two fields, so it keeps its own state instead of a form library; the action validates the ids
- * again.
+ * transparent copy; Upscale makes a larger one, `IMAGE_UPSCALE_LONG_SIDE` on its long side. Remove
+ * background runs on this PC; Upscale on either, by its "Run on" switch. It has few fields, so it keeps its
+ * own state instead of a form library; the action validates the ids again.
  */
 export function ToolsForm({ isActive }: Readonly<{ isActive: boolean }>) {
   const engine = useEngine()
@@ -50,21 +54,28 @@ export function ToolsForm({ isActive }: Readonly<{ isActive: boolean }>) {
   const [tool, setTool] = useState<Media.ImageTool>(IMAGE_TOOLS[0])
   const [references, setReferences] = useState<AssetView[]>([])
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [upscalePlace, setUpscalePlace] = usePlace("upscale", !!engine?.isPodMode)
+  // Remove background stays on this PC
+  const place: Engine.Place = tool === "upscale" ? upscalePlace : "local"
 
   const count = references.length
   const max = MAX_REFERENCES[tool]
-  const model = engine?.models[tool]?.model ?? null
+  const model = modelsOn(engine, place)?.[tool]?.model ?? null
+  const imageCheck =
+    count === 0
+      ? "Add at least one image."
+      : count > max
+        ? `${IMAGE_TOOL_LABELS[tool]} takes up to ${max} images at a time.`
+        : null
   const blocker = !engine
     ? "The worker is offline, so the installed models are unknown."
-    : !engine.isComfyOnline
-      ? "ComfyUI is offline. Start it to load its models."
-      : !model
-        ? MISSING_MODEL_NOTES[tool]
-        : count === 0
-          ? "Add at least one image."
-          : count > max
-            ? `${IMAGE_TOOL_LABELS[tool]} takes up to ${max} images at a time.`
-            : null
+    : place === "pod"
+      ? (podModelsNote(engine, !!model, "upscale") ?? imageCheck)
+      : !engine.isComfyOnline
+        ? "ComfyUI is offline. Start it to load its models."
+        : !model
+          ? MISSING_MODEL_NOTES[tool]
+          : imageCheck
 
   // One image says what it becomes; more are a job each
   const [first] = references
@@ -82,10 +93,12 @@ export function ToolsForm({ isActive }: Readonly<{ isActive: boolean }>) {
 
       setIsSubmitting(true)
       try {
-        const result = await createJob({
-          kind: tool,
-          references: references.map((asset) => asset.id)
-        })
+        const ids = references.map((asset) => asset.id)
+        const result = await createJob(
+          tool === "upscale"
+            ? { kind: "upscale", place, references: ids }
+            : { kind: "cutout", references: ids }
+        )
         if (!result.ok) {
           toast.danger(result.message)
           return
@@ -97,7 +110,7 @@ export function ToolsForm({ isActive }: Readonly<{ isActive: boolean }>) {
         setIsSubmitting(false)
       }
     },
-    [blocker, isSubmitting, tool, references, showJob]
+    [blocker, isSubmitting, tool, place, references, showJob]
   )
 
   // An image sent here from the canvas, or a cutout or upscale job's settings: its tool and its image
@@ -129,6 +142,10 @@ export function ToolsForm({ isActive }: Readonly<{ isActive: boolean }>) {
           onChange={setTool}
         />
       </FieldRow>
+
+      {tool === "upscale" ? (
+        <PlaceSwitch engine={engine} value={upscalePlace} onChange={setUpscalePlace} />
+      ) : null}
 
       <FormSection title='Images' note={`${count} / ${max}`}>
         <ReferencePicker

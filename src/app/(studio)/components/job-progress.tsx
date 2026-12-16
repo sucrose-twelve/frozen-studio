@@ -50,11 +50,11 @@ function PromptPreview({ prompt }: Readonly<{ prompt: string }>) {
         {prompt}
       </p>
       {isCut ? (
-        <Button variant='tertiary' size='sm' onPress={handleToggle}>
+        <Button variant='ghost' size='sm' onPress={handleToggle}>
           {isExpanded ? (
-            <ChevronUp size={15} strokeWidth={1.75} />
+            <ChevronUp size={12} strokeWidth={1.5} />
           ) : (
-            <ChevronDown size={15} strokeWidth={1.75} />
+            <ChevronDown size={12} strokeWidth={1.5} />
           )}
           {isExpanded ? "Show less" : "Show more"}
         </Button>

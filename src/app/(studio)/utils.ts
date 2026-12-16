@@ -131,6 +131,7 @@ export function resultFacts(job: JobDetail, asset: AssetView) {
     if (params.place === "pod") facts.push(PLACE_LABELS.pod)
     facts.push(`seed ${params.seed}`)
   }
+  if (params.kind === "upscale" && params.place === "pod") facts.push(PLACE_LABELS.pod)
   if (params.kind === "video") {
     facts.push(
       `${params.seconds}s · ${params.resolution}p`,

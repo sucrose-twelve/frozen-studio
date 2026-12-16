@@ -131,6 +131,10 @@ declare namespace Media {
     kind: "upscale"
     width: number
     height: number
+    /**
+     * Where it runs. Jobs from before there was a choice have none, and ran on this PC.
+     */
+    place?: Engine.Place
   }
 
   /**

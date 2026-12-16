@@ -65,6 +65,13 @@ export function podTunnelPort(port: number) {
 const HEALTH_TIMEOUT_MS = 5_000
 
 /**
+ * How long after a file has crossed the tunnel the status checks still count as held up by it. A check
+ * sent while the file was crossing can fail up to `HEALTH_TIMEOUT_MS` after it is done; without this the
+ * pod read offline for a few seconds after every upload or download (seen 2026-12-16).
+ */
+const TRANSFER_GRACE_MS = HEALTH_TIMEOUT_MS + 1_000
+
+/**
  * The least time a media file gets to cross the tunnel, either way.
  */
 const FILE_TIMEOUT_MS = 60_000
@@ -98,6 +105,10 @@ let models: PodModels | null = null
  * the status checks behind it time out while the pod is fine.
  */
 let transfers = 0
+/**
+ * When the last of them was done, for `TRANSFER_GRACE_MS`.
+ */
+let transferEndedAt = 0
 
 function podUrl(pathname: string) {
   if (!POD.url) throw new Error("No pod is set up (POD_URL)")
@@ -125,15 +136,16 @@ async function transfer<T>(run: () => Promise<T>) {
     return await run()
   } finally {
     transfers -= 1
+    transferEndedAt = Date.now()
   }
 }
 
 /**
- * Whether a media file is crossing the tunnel. A status check that times out meanwhile says nothing about
- * the pod, so the last answer stands.
+ * Whether a media file is crossing the tunnel, or did a moment ago (`TRANSFER_GRACE_MS`). A status check
+ * that times out meanwhile says nothing about the pod, so the last answer stands.
  */
 export function isPodTransferring() {
-  return transfers > 0
+  return transfers > 0 || Date.now() - transferEndedAt < TRANSFER_GRACE_MS
 }
 
 /**
