@@ -38,13 +38,13 @@ src/
 │   └── engine/           read.ts
 ├── app/
 │   ├── (studio)/         The app's one route group: / (studio), /caption, /chat (and /chat/characters/[id]) and /gallery
-│   ├── api/              Route Handlers for non-UI responses: events (SSE), media/[id], uploads
+│   ├── api/              Route Handlers for non-UI responses: events (SSE), media/[id], uploads, mcp (agents)
 │   └── error.tsx, not-found.tsx, layout.tsx
 ├── components/           Shared UI used by 2+ routes or by the layout (site-header, engine-status, job-events)
 ├── constants/            Value lists + labels (media.ts), Redis keys and engine settings (engine.ts), metadata, fonts; env/
 ├── drizzle/              db client, schema/*.schema.ts, relations, types, table-columns, migrations, utils
 ├── hooks/                Shared client hooks, re-exported from hooks/index.ts
-├── libs/                 Framework-agnostic helpers: queue, redis, media, job, image-model, upload, logger, utils
+├── libs/                 Framework-agnostic helpers: queue, redis, media, media-upload, job, image-model, upload, logger, utils
 │   └── comfy/            ComfyUI HTTP client, model discovery, graphs/ (one workflow builder per job kind)
 ├── stores/<name>/        zustand store: state.ts (createXStore) + index.tsx (Provider + hook)
 ├── styles/               globals.css, theme.css (palette + HeroUI tokens), custom.css (@layer components)

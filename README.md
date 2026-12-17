@@ -216,6 +216,44 @@ queue. Voice jobs don't need it.
 
 The `tests/` folder holds scripts, not automated tests.
 
+## Use it from an agent (MCP)
+
+The app serves an MCP endpoint at `http://localhost:8448/api/mcp` (Streamable HTTP), so an
+agent such as Claude Code can make images, voice lines, cutouts and upscales, wait for
+them, look at the images and copy the files into another project. It calls the same
+actions as the forms, so a job made there shows in the open app too. Chat and Caption
+aren't offered.
+
+Register it once for every project on this machine:
+
+```sh
+claude mcp add --scope user --transport http frozen http://localhost:8448/api/mcp
+```
+
+Or for one project, in its `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "frozen": { "type": "http", "url": "http://localhost:8448/api/mcp" }
+  }
+}
+```
+
+Frozen has to be running (the launcher, or `bun run dev`). The endpoint answers only
+requests for `localhost`, so a web page can't reach it.
+
+| Tool                                             | What it does                                                  |
+| ------------------------------------------------ | ------------------------------------------------------------- |
+| `get_status`, `list_options`                     | The engines and the pod; the models, LoRAs and voices to pick |
+| `create_image`, `create_voice`                   | Queue a job like the Image and Voice forms                    |
+| `cutout_images`, `upscale_images`                | Queue one Tools job per image                                 |
+| `get_job`, `list_jobs`                           | A job and its results (`wait_seconds` waits for it to finish) |
+| `reroll_job`, `cancel_job`, `delete_job`         | Repeat with a new seed, stop, delete                          |
+| `list_gallery`, `set_favorite`, `delete_results` | The gallery                                                   |
+| `view_asset`, `save_asset`, `upload_file`        | Look at an image; copy a file out; add a PNG or WAV reference |
+| `switch_pod`                                     | Start or stop the GPU pod (it costs money by the hour)        |
+
 ## Layout
 
 ```
@@ -223,7 +261,7 @@ src/
 ├── actions/      Server Actions and readers, by domain: jobs/, assets/, engine/
 ├── app/
 │   ├── (studio)/ The studio (/), caption, chat and the gallery, with their components
-│   └── api/      events (SSE), media/[id] (files), uploads (reference images)
+│   └── api/      events (SSE), media/[id] (files), uploads (reference images), mcp (agents)
 ├── components/   Shared UI: header, service and memory chips, event stream, job toasts
 ├── constants/    Value lists and labels, Redis key names, env
 ├── drizzle/      Schema, relations, migrations

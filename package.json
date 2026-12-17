@@ -19,6 +19,7 @@
     "@heroui/styles": "^3.2.7",
     "@hookform/resolvers": "^5.9.2",
     "@keyline-icons/react": "^2.7.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
     "dotenv": "^18.0.9",

@@ -91,9 +91,13 @@ Only for responses that aren't UI:
 | `/api/events`     | Server-Sent Events: relays the Redis channel the worker publishes on. One Redis subscription per open page |
 | `/api/media/[id]` | Serves an asset's file by id, with HTTP Range for seeking audio. `?download` sends it as an attachment     |
 | `/api/uploads`    | `POST` multipart: stores a reference image (PNG) in ComfyUI's input directory and returns its asset        |
+| `/api/mcp`        | The MCP endpoint for agents (stateless Streamable HTTP): tools in `tools/`, which call the shared actions  |
 
 - Validate params with Zod and answer bad input with a bare status (`404`), no body.
 - Streams stop reading when the request is aborted (`request.signal`).
+- `/api/mcp` answers only a `Host` and `Origin` of `localhost` (DNS rebinding). Its tools
+  call the same actions as the forms and return their `message`; a new form setting needs
+  its tool input too.
 - Files are addressed by **asset id**, never by a path from the client. `assetFilePath()`
   (`@/libs/media`) resolves the stored path and refuses one that leaves its root.
 
