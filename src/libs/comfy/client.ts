@@ -162,6 +162,24 @@ export async function readHistory(place: Engine.Place, promptId: string) {
 }
 
 /**
+ * Whether ComfyUI still holds a prompt, waiting or running. One taken off the queue before it started is in
+ * neither list, and never gets a history record either.
+ */
+export async function isPromptQueued(place: Engine.Place, promptId: string) {
+  const response = await request(place, "/queue")
+  if (!response.ok)
+    throw new ComfyError(`ComfyUI answered ${response.status} for its queue`)
+
+  // Each item is [number, prompt id, prompt, ...]
+  const queue = (await response.json()) as Record<
+    "queue_running" | "queue_pending",
+    [number, string][] | undefined
+  >
+  const items = [...(queue.queue_running ?? []), ...(queue.queue_pending ?? [])]
+  return items.some((item) => item[1] === promptId)
+}
+
+/**
  * Stops a run: takes it off ComfyUI's queue if it hasn't started, and interrupts it if it has.
  */
 export async function cancelPrompt(place: Engine.Place, promptId: string) {

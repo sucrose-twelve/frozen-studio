@@ -172,7 +172,8 @@ export async function runComfyGraph(
       (nodeId, value, max) => {
         if (nodeId) label = built.labels[nodeId] ?? label
         report(value, max)
-      }
+      },
+      () => control.isCanceled
     )
   } finally {
     if (retry) clearInterval(retry)

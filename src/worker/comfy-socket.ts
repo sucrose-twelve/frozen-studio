@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto"
 
-import { comfySocketUrl, readHistory, type ComfyHistory } from "@/libs/comfy/client"
+import {
+  comfySocketUrl,
+  isPromptQueued,
+  readHistory,
+  type ComfyHistory
+} from "@/libs/comfy/client"
 
 import { isPodMode } from "./pod"
 
@@ -161,6 +166,8 @@ async function readFinishedHistory(place: Engine.Place, promptId: string) {
  * @param promptId - The id `queuePrompt` returned
  * @param onNode - A node started running
  * @param onProgress - A sampler step (or another counted step) finished
+ * @param isCanceled - Whether the job was canceled: a canceled prompt that ComfyUI no longer holds was taken
+ *   off its queue before it started, and ends the watch, since it will never have a history record
  * @returns The run's history record
  * @throws {CanceledError} When the run was interrupted
  * @throws {Error} When the run failed, or ComfyUI stopped answering
@@ -169,7 +176,8 @@ export function watchPrompt(
   place: Engine.Place,
   promptId: string,
   onNode: Watcher["onNode"],
-  onProgress: Watcher["onProgress"]
+  onProgress: Watcher["onProgress"],
+  isCanceled: () => boolean
 ) {
   return new Promise<ComfyHistory>((resolve, reject) => {
     let isSettled = false
@@ -195,6 +203,9 @@ export function watchPrompt(
 
         const outcome = history ? outcomeOf(history) : null
         if (outcome) void finish(outcome.error)
+        else if (!history && isCanceled() && !(await isPromptQueued(place, promptId))) {
+          void finish(new CanceledError("Canceled"))
+        }
       } catch {
         failedPolls += 1
         if (failedPolls >= MAX_FAILED_POLLS) {

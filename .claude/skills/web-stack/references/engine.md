@@ -122,8 +122,13 @@ the job runs on it (`runsOnComfy`), marks it `running`, and hands it to `process
   before the run starts: it logs "Interrupting prompt", then clears the flag and runs to
   the end (found 2026-12-18, ComfyUI 0.46.1). An early cancel hits exactly that gap, so
   `runComfyGraph` doesn't queue a prompt for a job already canceled, sends the interrupt
-  again every second until the run ends, and still ends the job `canceled` (its files
-  not made assets) if the run finished anyway.
+  again every second until the run ends, and still ends the job `canceled` (its files not
+  made assets) if the run finished anyway.
+- **A prompt taken off ComfyUI's queue never gets a history record.** When ComfyUI is busy
+  with someone else's run, Frozen's prompt waits, and a cancel deletes it from the queue.
+  So `watchPrompt`, once the job is canceled, also asks ComfyUI's `/queue`
+  (`isPromptQueued`) and ends the watch as canceled when the prompt is in neither list;
+  before this, the lane waited on it forever.
 
 ### Recovery
 
