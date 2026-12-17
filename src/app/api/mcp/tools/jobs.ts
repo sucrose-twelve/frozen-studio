@@ -39,10 +39,10 @@ import {
 } from "../utils"
 
 /**
- * The longest `get_job` holds a request open for. Long enough for a batch of images; a client that
- * needs longer asks again.
+ * The longest `get_job` holds a request open for. MCP clients built on the official SDK give up on a call
+ * after 60 s by default, so a wait stays under that; a longer job is waited for by asking again.
  */
-const MAX_WAIT_SECONDS = 600
+const MAX_WAIT_SECONDS = 55
 
 /**
  * How often `get_job` looks at the job while it waits.
@@ -290,7 +290,7 @@ export function registerJobTools(server: McpServer, origin: string) {
     "get_job",
     {
       title: "Get a job",
-      description: `A job's status, settings, error and results (each with an asset id and a URL). With wait_seconds it waits, up to ${MAX_WAIT_SECONDS} s, for a queued or running job to finish first. Look at an image result with view_asset, or copy it out with save_asset.`,
+      description: `A job's status, settings, error and results (each with an asset id and a URL). With wait_seconds it waits, up to ${MAX_WAIT_SECONDS} s, for a queued or running job to finish first: if it is still queued or running after that, call it again. Look at an image result with view_asset, or copy it out with save_asset.`,
       inputSchema: {
         id: jobIdInput,
         wait_seconds: z

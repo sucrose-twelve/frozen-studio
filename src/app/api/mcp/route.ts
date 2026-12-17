@@ -41,6 +41,8 @@ async function handleMcp(request: Request) {
     enableJsonResponse: true
   })
   await server.connect(transport)
+  // A client that hangs up (or times out) ends what its call was doing, e.g. `get_job` waiting for a job
+  request.signal.addEventListener("abort", () => void server.close(), { once: true })
 
   try {
     return await transport.handleRequest(request)
