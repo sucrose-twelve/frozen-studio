@@ -38,13 +38,14 @@ MODELS = {
             ("qwen_image_2.1_vae_bf16.safetensors", "comfyui/vae"),
         ],
     ),
-    "moss-image": (
-        "Comfy-Org/MOSS-Image",
+    # Anima replaced MOSS-Image on the pod (2026-12-17). Its LoRAs are the owner's own and go up from the PC,
+    # into comfyui/loras/anima, where Frozen looks for them
+    "anima": (
+        "circlestone-labs/Anima",
         [
-            ("moss_image_sft_bf16.safetensors", "comfyui/diffusion_models"),
-            ("qwen3.5_9b_bf16.safetensors", "comfyui/text_encoders"),
-            ("flux2-vae.safetensors", "comfyui/vae"),
-            ("moss_image_edit_lora_rank_64_bf16.safetensors", "comfyui/loras"),
+            ("anima-base-v1.0.safetensors", "comfyui/diffusion_models"),
+            ("qwen_3_06b_base.safetensors", "comfyui/text_encoders"),
+            ("qwen_image_vae.safetensors", "comfyui/vae"),
         ],
     ),
     "birefnet": (
