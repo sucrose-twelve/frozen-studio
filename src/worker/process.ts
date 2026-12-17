@@ -22,13 +22,18 @@ import { publishEvent } from "@/libs/queue"
 
 import { runCaptionJob } from "./caption"
 import { runChatJob } from "./chat"
-import { clientId, watchPrompt } from "./comfy-socket"
+import { CanceledError, clientId, watchPrompt } from "./comfy-socket"
 import { currentModels } from "./engine"
 import { fetchEngineFile, sendEngineFile } from "./pod"
 import { claimGpu } from "./service"
 import { runSpeechJob } from "./speech"
 import { runVideoJob } from "./video"
 import { runVoiceJob } from "./voice"
+
+/**
+ * How often an interrupt is sent again while a canceled run on ComfyUI hasn't ended (see `runComfyGraph`).
+ */
+const INTERRUPT_RETRY_MS = 1_000
 
 /**
  * The job being run, shared with the control listener so a cancel request can reach whatever runs it.
@@ -135,9 +140,19 @@ export async function runComfyGraph(
   control: RunControl,
   frameSize: Size | null = null
 ) {
+  if (control.isCanceled) throw new CanceledError()
   const promptId = await queuePrompt(place, built.graph, clientId)
-  control.cancel = () => cancelPrompt(place, promptId)
-  if (control.isCanceled) await cancelPrompt(place, promptId)
+
+  // ComfyUI loses an interrupt that lands after it took the prompt off its queue but before it started
+  // on it: it logs "Interrupting prompt" and then clears the flag as the run begins. That gap is right
+  // after the prompt is queued, when an early cancel arrives, so the interrupt is sent again until the
+  // run ends
+  let retry: ReturnType<typeof setInterval> | null = null
+  control.cancel = async () => {
+    await cancelPrompt(place, promptId)
+    retry ??= setInterval(() => void cancelPrompt(place, promptId), INTERRUPT_RETRY_MS)
+  }
+  if (control.isCanceled) await control.cancel()
 
   let label = "Starting"
   const report = (value: number, max: number) =>
@@ -145,18 +160,26 @@ export async function runComfyGraph(
       () => undefined
     )
 
-  const history = await watchPrompt(
-    place,
-    promptId,
-    (nodeId) => {
-      label = built.labels[nodeId] ?? label
-      report(0, 0)
-    },
-    (nodeId, value, max) => {
-      if (nodeId) label = built.labels[nodeId] ?? label
-      report(value, max)
-    }
-  )
+  let history: ComfyHistory
+  try {
+    history = await watchPrompt(
+      place,
+      promptId,
+      (nodeId) => {
+        label = built.labels[nodeId] ?? label
+        report(0, 0)
+      },
+      (nodeId, value, max) => {
+        if (nodeId) label = built.labels[nodeId] ?? label
+        report(value, max)
+      }
+    )
+  } finally {
+    if (retry) clearInterval(retry)
+  }
+  // A cancel that came too late to interrupt still wins: the job ends canceled, and its files don't become
+  // assets
+  if (control.isCanceled) throw new CanceledError()
 
   const assets = await collectAssets(place, jobId, built.outputs, history, frameSize)
   if (assets.length === 0) throw new Error("ComfyUI finished without writing any files")

@@ -116,6 +116,14 @@ the job runs on it (`runsOnComfy`), marks it `running`, and hands it to `process
   `control.isCanceled` and calls `control.cancel`, which whatever runs the job has set:
   interrupt the prompt on ComfyUI, or stop the job's Python service. The run ends as
   `canceled`.
+- The worker marks a job `running` only from `queued` (a conditional update too), so
+  whichever of the two comes first wins, and a cancel that lands after it finds the run.
+- **ComfyUI loses an interrupt** that lands after it takes the prompt off its queue but
+  before the run starts: it logs "Interrupting prompt", then clears the flag and runs to
+  the end (found 2026-12-18, ComfyUI 0.46.1). An early cancel hits exactly that gap, so
+  `runComfyGraph` doesn't queue a prompt for a job already canceled, sends the interrupt
+  again every second until the run ends, and still ends the job `canceled` (its files
+  not made assets) if the run finished anyway.
 
 ### Recovery
 

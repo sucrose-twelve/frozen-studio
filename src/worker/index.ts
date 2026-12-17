@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm"
+import { and, asc, eq } from "drizzle-orm"
 
 import { REDIS_KEYS } from "@/constants"
 import { db, schema } from "@/drizzle"
@@ -116,10 +116,17 @@ async function run(lane: Engine.Place, job: Job) {
   const control: RunControl = { jobId, cancel: null, isCanceled: false }
   current[lane] = control
 
-  await db
+  // Only from `queued`, as `cancelJob` only cancels from it: whichever comes first wins. A cancel after
+  // this finds the run in `current`
+  const [started] = await db
     .update(schema.jobs)
     .set({ status: "running", startedAt, error: null })
-    .where(eq(schema.jobs.id, jobId))
+    .where(and(eq(schema.jobs.id, jobId), eq(schema.jobs.status, "queued")))
+    .returning({ id: schema.jobs.id })
+  if (!started) {
+    current[lane] = null
+    return
+  }
   await publishEvent({ type: "job", id: jobId, status: "running" })
   await setRunningJob(lane, jobId)
 
