@@ -113,7 +113,7 @@ export function registerAssetTools(server: McpServer, origin: string) {
     {
       title: "Get an asset",
       description:
-        "One asset by id: what it is (kind, role, size, file type), its URL, whether it is a favorite, whether its file is still on disk, and the job that made it (null for an upload). Look at an image with view_asset; copy the file out with save_asset.",
+        "One asset by id: what it is (kind, role, size, file type), its URL, whether it is a favorite, whether its file is still on disk, and the job that made it with the settings it ran with (null for an upload). Look at an image with view_asset; copy the file out with save_asset.",
       inputSchema: { id: assetIdInput },
       annotations: { readOnlyHint: true }
     },
@@ -133,7 +133,7 @@ export function registerAssetTools(server: McpServer, origin: string) {
 
       const [job] = asset.jobId
         ? await db
-            .select(pick(jobColumns, ["id", "kind", "status", "prompt"]))
+            .select(pick(jobColumns, ["id", "kind", "status", "prompt", "params"]))
             .from(schema.jobs)
             .where(eq(schema.jobs.id, asset.jobId))
             .limit(1)
