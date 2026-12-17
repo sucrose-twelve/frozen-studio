@@ -243,16 +243,16 @@ Or for one project, in its `.mcp.json`:
 Frozen has to be running (the launcher, or `bun run dev`). The endpoint answers only
 requests for `localhost`, so a web page can't reach it.
 
-| Tool                                             | What it does                                                  |
-| ------------------------------------------------ | ------------------------------------------------------------- |
-| `get_status`, `list_options`                     | The engines and the pod; the models, LoRAs and voices to pick |
-| `create_image`, `create_voice`                   | Queue a job like the Image and Voice forms                    |
-| `cutout_images`, `upscale_images`                | Queue one Tools job per image                                 |
-| `get_job`, `list_jobs`                           | A job and its results (`wait_seconds` waits for it to finish) |
-| `reroll_job`, `cancel_job`, `delete_job`         | Repeat with a new seed, stop, delete                          |
-| `list_gallery`, `set_favorite`, `delete_results` | The gallery                                                   |
-| `view_asset`, `save_asset`, `upload_file`        | Look at an image; copy a file out; add a PNG or WAV reference |
-| `switch_pod`                                     | Start or stop the GPU pod (it costs money by the hour)        |
+| Tool                                                   | What it does                                                        |
+| ------------------------------------------------------ | ------------------------------------------------------------------- |
+| `get_status`, `list_options`                           | The engines and the pod; the models, LoRAs and voices to pick       |
+| `create_image`, `create_voice`                         | Queue a job like the Image and Voice forms                          |
+| `cutout_images`, `upscale_images`                      | Queue one Tools job per image                                       |
+| `get_job`, `list_jobs`                                 | A job and its results (`wait_seconds` waits for it to finish)       |
+| `reroll_job`, `cancel_job`, `delete_job`               | Repeat with a new seed, stop, delete                                |
+| `list_gallery`, `set_favorite`, `delete_results`       | The gallery                                                         |
+| `get_asset`, `view_asset`, `save_asset`, `upload_file` | One asset by id; look at an image; copy a file out; add a reference |
+| `switch_pod`                                           | Start or stop the GPU pod (it costs money by the hour)              |
 
 ## Layout
 

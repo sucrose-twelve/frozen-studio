@@ -3,13 +3,20 @@ import path from "node:path"
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { eq } from "drizzle-orm"
+import { pick } from "es-toolkit"
 import { z } from "zod"
 
 import { deleteAssets } from "@/actions/assets/delete"
 import { updateFavorite } from "@/actions/assets/update"
-import { readGallery, readVoiceGallery } from "@/actions/jobs/read"
+import {
+  assetViewColumns,
+  readGallery,
+  readVoiceGallery,
+  toAssetView
+} from "@/actions/jobs/read"
 import { UPLOAD_MAX_BYTES } from "@/constants"
 import { db, schema } from "@/drizzle"
+import { jobColumns } from "@/drizzle/table-columns"
 import { assetFileName, assetFilePath } from "@/libs/media"
 import { storeUpload } from "@/libs/media-upload"
 
@@ -97,6 +104,49 @@ export function registerAssetTools(server: McpServer, origin: string) {
           jobKind: item.jobKind,
           prompt: item.prompt
         }))
+      })
+    }
+  )
+
+  server.registerTool(
+    "get_asset",
+    {
+      title: "Get an asset",
+      description:
+        "One asset by id: what it is (kind, role, size, file type), its URL, whether it is a favorite, whether its file is still on disk, and the job that made it (null for an upload). Look at an image with view_asset; copy the file out with save_asset.",
+      inputSchema: { id: assetIdInput },
+      annotations: { readOnlyHint: true }
+    },
+    async (input) => {
+      const [asset] = await db
+        .select({
+          ...assetViewColumns,
+          root: schema.assets.root,
+          mime: schema.assets.mime,
+          size: schema.assets.size,
+          createdAt: schema.assets.createdAt
+        })
+        .from(schema.assets)
+        .where(eq(schema.assets.id, input.id))
+        .limit(1)
+      if (!asset) return errorResult("That asset doesn't exist.")
+
+      const [job] = asset.jobId
+        ? await db
+            .select(pick(jobColumns, ["id", "kind", "status", "prompt"]))
+            .from(schema.jobs)
+            .where(eq(schema.jobs.id, asset.jobId))
+            .limit(1)
+        : []
+      const filePath = assetFilePath(asset)
+
+      return jsonResult({
+        ...toClientAsset(toAssetView(asset), origin),
+        mime: asset.mime,
+        sizeBytes: asset.size,
+        createdAt: asset.createdAt.toISOString(),
+        hasFile: !!filePath && fs.existsSync(/* turbopackIgnore: true */ filePath),
+        job: job ?? null
       })
     }
   )
