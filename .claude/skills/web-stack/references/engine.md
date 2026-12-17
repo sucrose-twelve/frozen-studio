@@ -153,12 +153,12 @@ return builder.build()
 - Shared pieces live in `shared.ts`: `outputPrefix`, `loadReference` (flattens
   transparency onto white, which the models need), `removeBackground`.
 
-| File         | Builds                                                                                                                                                                                                            |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `image.ts`   | `addImage`, on the model's family: Qwen-Image 2.1 (text to image, an edit with references), MOSS-Image (text to image, an edit with its edit LoRA) or Anima (text to image). Optional LoRA and cutout copy        |
-| `video.ts`   | `buildFrameCutoutGraph`: an Animate job's frames (made by sd-cli, not ComfyUI) cut out on the pod's ComfyUI, saved as role `frame`                                                                                |
-| `cutout.ts`  | BiRefNet background removal for one image                                                                                                                                                                         |
-| `upscale.ts` | One image enlarged with the upscale model (4x-AnimeSharp), then Lanczos to `params.width` × `params.height` (`upscaleSize`: 1920 px on the long side, an aspect close to the image's exactly). Keeps transparency |
+| File         | Builds                                                                                                                                                                                                                                             |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `image.ts`   | `addImage`, on the model's family: Qwen-Image 2.1 (text to image, an edit with references), MOSS-Image (text to image, an edit with its edit LoRA) or Anima (text to image, a redraw of one reference at a denoise). Optional LoRA and cutout copy |
+| `video.ts`   | `buildFrameCutoutGraph`: an Animate job's frames (made by sd-cli, not ComfyUI) cut out on the pod's ComfyUI, saved as role `frame`                                                                                                                 |
+| `cutout.ts`  | BiRefNet background removal for one image                                                                                                                                                                                                          |
+| `upscale.ts` | One image enlarged with the upscale model (4x-AnimeSharp), then Lanczos to `params.width` × `params.height` (`upscaleSize`: 1920 px on the long side, an aspect close to the image's exactly). Keeps transparency                                  |
 
 Rules that keep them honest:
 
@@ -179,10 +179,13 @@ Rules that keep them honest:
   (Qwen-Image) or through an edit LoRA (MOSS-Image, `Engine.ImageModels.editLora`).
   `canEditImages` has the last word: MOSS-Image is kept from editing for now (its edits
   lost the reference's style), so the form and `createJob` both refuse references with it.
-  Anima has no way to edit (`editing: "none"`). The edit LoRA is found by `discoverModels`
-  and added by the builder itself; it is not one of the LoRAs the form offers. A family
-  whose edits are sampled differently says so too (`edit`), and the form swaps those
-  settings in and out with the first and the last reference (`imageSamplingDefaults`).
+  Anima can't edit, but redraws one reference (`editing: "redraw"`, `maxReferences` 1):
+  the picture is encoded and sampled over at `params.denoise` (`REDRAW_DENOISE`), so its
+  pose and layout stay and the drawing becomes Anima's. The edit LoRA is found by
+  `discoverModels` and added by the builder itself; it is not one of the LoRAs the form
+  offers. A family whose edits are sampled differently says so too (`edit`), and the form
+  swaps those settings in and out with the first and the last reference
+  (`imageSamplingDefaults`).
 - **Model file names are never hard-coded.** `discoverModels()` (`comfy/discover.ts`) asks
   ComfyUI which files it has and matches them by pattern; the worker adds the voice and
   caption engines (`findVoiceModels`, `findCaptionModels`), and the result

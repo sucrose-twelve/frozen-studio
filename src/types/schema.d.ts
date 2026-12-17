@@ -87,6 +87,12 @@ declare namespace Media {
      * jobs from before the option existed, runs the model as it is.
      */
     lora?: { name: string; strength: number } | null
+    /**
+     * How much of the reference image a redraw draws anew (`REDRAW_DENOISE`), for a family that redraws
+     * (Anima) and was given one. `null`, or no value on other jobs and on jobs from before the option
+     * existed, draws the whole picture.
+     */
+    denoise?: number | null
     seed: number
     shouldRemoveBackground: boolean
   }
@@ -343,7 +349,7 @@ declare namespace Engine {
    * - `textEncoders` has at least one name, and the first is the one a job gets when it names none
    * - `loras` are the LoRAs made for this family that the user can pick; it is empty when there are none
    * - `editLora` is the LoRA a family needs before it can take reference images (MOSS-Image). `null`
-   *   when it isn't installed, and for a family that edits without one or not at all (Anima)
+   *   when it isn't installed, and for a family that edits without one or only redraws (Anima)
    */
   export type ImageModels = {
     models: string[]

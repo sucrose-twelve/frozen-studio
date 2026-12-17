@@ -1,4 +1,4 @@
-import { IMAGE_FAMILIES, IMAGE_FAMILY_SAMPLING } from "@/constants"
+import { IMAGE_FAMILIES, IMAGE_FAMILY_SAMPLING, MAX_REFERENCES } from "@/constants"
 
 /**
  * A name that says Anima, as a word of its own: "anima-base-v1.0", "MiaoMiao Harem _Anima_1.6", a file in
@@ -17,13 +17,14 @@ export function imageFamily(fileName: string): Media.ImageFamily {
 }
 
 /**
- * Whether a model can take reference images, i.e. edit. The form (which hides its reference images
- * otherwise) and `createJob` both ask this.
+ * Whether a model can take reference images: to edit, or to redraw. The form (which hides its reference
+ * images otherwise) and `createJob` both ask this.
  *
  * - Qwen-Image 2.1 edits by itself.
  * - MOSS-Image isn't offered it, though its edit LoRA works: the owner turned it off again on 2026-12-02,
  *   after its edits redrew a whole picture in its own flat style and lost the original's light and shading.
- * - Anima can't: it only draws from a prompt.
+ * - Anima can't edit, but redraws one image (`maxReferences`): the owner asked for it on 2026-12-17, to keep
+ *   a picture's pose exactly and give it an artist's line work.
  *
  * @param installed - What the model's family has installed, which is where an edit LoRA shows up
  */
@@ -34,7 +35,25 @@ export function canEditImages(
   if (imageFamily(fileName) === "moss") return false
 
   const { editing } = IMAGE_FAMILY_SAMPLING[imageFamily(fileName)]
-  return editing === "built-in" || (editing === "lora" && !!installed?.editLora)
+  return (
+    editing === "built-in" ||
+    editing === "redraw" ||
+    (editing === "lora" && !!installed?.editLora)
+  )
+}
+
+/**
+ * Whether a family redraws its reference image (image to image) instead of editing with it.
+ */
+export function isRedrawFamily(family: Media.ImageFamily) {
+  return IMAGE_FAMILY_SAMPLING[family].editing === "redraw"
+}
+
+/**
+ * How many reference images a family takes: a redraw starts from one picture, an edit can mix several.
+ */
+export function maxReferences(family: Media.ImageFamily) {
+  return isRedrawFamily(family) ? 1 : MAX_REFERENCES.image
 }
 
 /**

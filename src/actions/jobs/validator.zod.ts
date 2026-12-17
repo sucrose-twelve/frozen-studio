@@ -10,6 +10,7 @@ import {
   IMAGE_TIERS,
   LORA_STRENGTH,
   MAX_REFERENCES,
+  REDRAW_DENOISE,
   VIDEO_RESOLUTIONS,
   VIDEO_SECONDS,
   VIDEO_SETTINGS,
@@ -60,6 +61,8 @@ export const imageValidator = z
     // `null` runs the model without one; the strength is kept either way, for the next pick
     lora: z.string().min(1).nullable(),
     loraStrength: z.number().min(LORA_STRENGTH.min).max(LORA_STRENGTH.max),
+    // Only read when the model redraws its reference image (Anima); kept either way, for the next one
+    denoise: z.number().min(REDRAW_DENOISE.min).max(REDRAW_DENOISE.max),
     seed,
     shouldRemoveBackground: z.boolean()
   })

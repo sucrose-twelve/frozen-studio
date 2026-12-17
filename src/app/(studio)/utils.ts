@@ -12,6 +12,7 @@ import {
   IMAGE_SAMPLER_LABELS,
   LORA_STRENGTH,
   PLACE_LABELS,
+  REDRAW_DENOISE,
   VIDEO_SETTINGS,
   VOICE_CUSTOM,
   VOICE_PRESETS
@@ -41,6 +42,7 @@ export const IMAGE_FORM_DEFAULTS: ImageValidator = {
   sampler: null,
   lora: null,
   loraStrength: LORA_STRENGTH.initial,
+  denoise: REDRAW_DENOISE.initial,
   seed: null,
   shouldRemoveBackground: false
 }
@@ -128,6 +130,7 @@ export function resultFacts(job: JobDetail, asset: AssetView) {
     // Only a sampler that was picked by hand is worth a chip; "Auto" is the usual case
     if (params.sampler) facts.push(IMAGE_SAMPLER_LABELS[params.sampler])
     if (params.lora) facts.push(`LoRA ${params.lora.strength}`)
+    if (params.denoise) facts.push(`Redraw ${params.denoise}`)
     if (params.place === "pod") facts.push(PLACE_LABELS.pod)
     facts.push(`seed ${params.seed}`)
   }

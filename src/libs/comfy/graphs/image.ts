@@ -40,6 +40,11 @@ export type ImageRequest = {
    */
   sampler: Media.ImageSampler | null
   lora: { name: string; strength: number } | null
+  /**
+   * How much of the reference image a redraw draws anew (Anima). 1 draws a whole new picture, which is
+   * what every other request does.
+   */
+  denoise: number
   seed: number
 }
 
@@ -300,9 +305,17 @@ function addMossImage(builder: GraphBuilder, options: ImageOptions): NodeRef {
 }
 
 /**
- * Adds an Anima generation to a workflow: text to image only. Anima is a 2B model (its fine-tunes are the
- * same size) that reads prompts with Qwen3 0.6B and works in the Qwen-Image VAE's latent space, whose
- * empty latent the plain node makes. The nodes are those of ComfyUI's own workflow for it.
+ * The size a redraw works at when it follows its picture: about 1.5 megapixels, the size the owner's artist
+ * redraws parts of pictures at. That is above the 1 megapixel Anima draws new pictures at, which a redraw
+ * can afford since the picture holds the layout.
+ */
+const REDRAW_MEGAPIXELS = 1.5
+
+/**
+ * Adds an Anima generation to a workflow: text to image, or a redraw of one reference image. Anima is a 2B
+ * model (its fine-tunes are the same size) that reads prompts with Qwen3 0.6B and works in the Qwen-Image
+ * VAE's latent space, whose empty latent the plain node makes. The nodes are those of ComfyUI's own
+ * workflow for it.
  *
  * - Prompts are Danbooru tags and plain words alike; artists are tagged `@name`, which is how an artist's
  *   LoRA is called up too.
@@ -310,15 +323,20 @@ function addMossImage(builder: GraphBuilder, options: ImageOptions): NodeRef {
  *   use.
  * - An empty negative prompt falls back to `ANIMA_NEGATIVE`.
  *
+ * A redraw starts from the reference instead of from noise: the picture is encoded with the VAE and only
+ * `denoise` of the sampling is run over it, so what it shows and where stays, and the drawing becomes
+ * Anima's. The prompt still describes the whole picture, as for a new one.
+ *
+ * - The picture is scaled to the asked size, cropped to its shape from the centre, or to
+ *   `REDRAW_MEGAPIXELS` when the size follows it.
+ *
  * @returns The decoded image batch
- * @throws {Error} When given references or no size
+ * @throws {Error} When given more than one reference, or no size and no reference
  */
 function addAnimaImage(builder: GraphBuilder, options: ImageOptions): NodeRef {
-  if (options.references.length > 0) {
-    throw new Error("Anima doesn't take reference images")
-  }
-  if (!options.size) {
-    throw new Error("An image without references needs a size")
+  const [reference] = options.references
+  if (options.references.length > 1) {
+    throw new Error("Anima redraws one image, not several")
   }
 
   const loaded = builder.add(
@@ -343,11 +361,39 @@ function addAnimaImage(builder: GraphBuilder, options: ImageOptions): NodeRef {
     clip: textEncoder,
     text: options.negative.trim() || ANIMA_NEGATIVE
   })
-  const latent = builder.add("EmptyLatentImage", {
-    width: options.size.width,
-    height: options.size.height,
-    batch_size: options.count
-  })
+  let latent: NodeRef
+  if (reference) {
+    const loaded = loadReference(builder, reference, "Reading the image to redraw")
+    const scaled = options.size
+      ? builder.add("ImageScale", {
+          image: loaded,
+          upscale_method: "lanczos",
+          width: options.size.width,
+          height: options.size.height,
+          crop: "center"
+        })
+      : builder.add("ImageScaleToTotalPixels", {
+          image: loaded,
+          upscale_method: "lanczos",
+          megapixels: REDRAW_MEGAPIXELS,
+          resolution_steps: 32
+        })
+    latent = builder.add("VAEEncode", { pixels: scaled, vae }, "Encoding the image")
+    if (options.count > 1) {
+      latent = builder.add("RepeatLatentBatch", {
+        samples: latent,
+        amount: options.count
+      })
+    }
+  } else if (options.size) {
+    latent = builder.add("EmptyLatentImage", {
+      width: options.size.width,
+      height: options.size.height,
+      batch_size: options.count
+    })
+  } else {
+    throw new Error("An image without references needs a size")
+  }
 
   const sampled = builder.add(
     "KSampler",
@@ -356,14 +402,18 @@ function addAnimaImage(builder: GraphBuilder, options: ImageOptions): NodeRef {
       seed: options.seed,
       steps: options.steps,
       cfg: options.cfg,
-      sampler_name: options.sampler ?? IMAGE_FAMILY_SAMPLING.anima.samplers.create,
+      sampler_name:
+        options.sampler ??
+        (reference
+          ? IMAGE_FAMILY_SAMPLING.anima.samplers.edit
+          : IMAGE_FAMILY_SAMPLING.anima.samplers.create),
       scheduler: "simple",
       positive,
       negative,
       latent_image: latent,
-      denoise: 1
+      denoise: reference ? options.denoise : 1
     },
-    "Painting"
+    reference ? "Redrawing" : "Painting"
   )
 
   return builder.add("VAEDecode", { samples: sampled, vae }, "Decoding the image")
@@ -439,6 +489,7 @@ export function buildImageGraph(input: {
     cfg: params.cfg,
     sampler: params.sampler ?? null,
     lora: params.lora ?? null,
+    denoise: params.denoise ?? 1,
     seed: params.seed
   })
 

@@ -226,9 +226,10 @@ type ImageSampling = {
   qualities: readonly { id: string; label: string; steps: number }[]
   samplers: { create: Media.ImageSampler; edit: Media.ImageSampler }
   /**
-   * How the family takes reference images: by itself, with its edit LoRA installed, or not at all.
+   * How the family takes reference images: by itself, with its edit LoRA installed, as the one picture
+   * it redraws (`redraw`: image to image, at `REDRAW_DENOISE`), or not at all.
    */
-  editing: "built-in" | "lora" | "none"
+  editing: "built-in" | "lora" | "redraw" | "none"
   /**
    * The steps and guidance an edit starts from, when they differ from a new image's.
    */
@@ -244,8 +245,9 @@ type ImageSampling = {
  *   30 steps at CFG 4 with `euler`. That guidance is part of how the LoRA works: lower, and things that
  *   were not asked for start to appear in the picture.
  * - Anima: 30 steps at CFG 4 with `er_sde`, as the owner's artist runs it and as ComfyUI's own workflow
- *   does (with `euler`); tested on 2026-12-09 at 896 × 1152, about 12 s an image on the RTX 5080. It has no
- *   way to take reference images.
+ *   does (with `euler`); tested on 2026-12-09 at 896 × 1152, about 12 s an image on the RTX 5080. It can't
+ *   edit the way the others do, only redraw one image: start from that picture and draw over it partway,
+ *   so its pose and layout stay and the line work becomes the model's (and its LoRA's).
  */
 export const IMAGE_FAMILY_SAMPLING: Record<Media.ImageFamily, ImageSampling> = {
   qwen: {
@@ -276,7 +278,7 @@ export const IMAGE_FAMILY_SAMPLING: Record<Media.ImageFamily, ImageSampling> = {
       { id: "fine", label: "Fine", steps: 40 }
     ],
     samplers: { create: "er_sde", edit: "er_sde" },
-    editing: "none"
+    editing: "redraw"
   }
 }
 
@@ -301,6 +303,14 @@ export const MOSS_EDIT_NEGATIVE = "worst quality, bad anatomy, watermark, jpeg a
  * 0.7 to 0.9; above 1 the LoRA's look takes over the image.
  */
 export const LORA_STRENGTH = { min: 0, max: 2, step: 0.05, initial: 0.8 } as const
+
+/**
+ * How much of the picture a redraw (Anima with a reference image) draws anew: the sampler's denoise, the
+ * range the form offers and where it starts. Tried on 2026-12-17 on a 16:9 character picture with the
+ * artist's LoRA: 0.45 kept the pose exactly and changed the line work; at 0.55 small things began to
+ * change, and from 0.65 the pose moved. 1 ignores the picture.
+ */
+export const REDRAW_DENOISE = { min: 0.05, max: 1, step: 0.05, initial: 0.45 } as const
 
 export const MAX_REFERENCES = {
   image: 4,

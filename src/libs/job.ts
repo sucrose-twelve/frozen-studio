@@ -20,7 +20,7 @@ import {
   VIDEO_SETTINGS
 } from "@/constants"
 
-import { loraLabel } from "./image-model"
+import { imageFamily, isRedrawFamily, loraLabel } from "./image-model"
 import { modelLabel } from "./model-name"
 import { voiceLabel } from "./voice-model"
 
@@ -99,6 +99,10 @@ export function toImageParams(input: ImageValidator): Media.ImageParams {
     cfg: input.cfg,
     sampler: input.sampler,
     lora: input.lora ? { name: input.lora, strength: input.loraStrength } : null,
+    denoise:
+      input.references.length > 0 && isRedrawFamily(imageFamily(input.model))
+        ? input.denoise
+        : null,
     seed: input.seed ?? randomSeed(),
     shouldRemoveBackground: input.shouldRemoveBackground
   }
@@ -234,6 +238,7 @@ export function jobDetails(prompt: string, params: Media.JobParams): string[] {
         : "Auto sampler"
       const extras = [
         params.lora ? `${loraLabel(params.lora.name)} ${params.lora.strength}` : null,
+        params.denoise ? `redraw ${params.denoise}` : null,
         `seed ${params.seed}`,
         params.shouldRemoveBackground ? "cutout" : null
       ]

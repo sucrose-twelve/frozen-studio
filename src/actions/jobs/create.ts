@@ -10,6 +10,7 @@ import {
   canEditImages,
   imageFamily,
   listImageModels,
+  maxReferences,
   textEncodersFor
 } from "@/libs/image-model"
 import {
@@ -143,6 +144,13 @@ export async function createJob(input: unknown) {
           ok: false as const,
           message:
             "This model can't take reference images as it is installed. Remove them, or pick another model."
+        }
+      }
+      if (data.references.length > maxReferences(imageFamily(data.model))) {
+        return {
+          ok: false as const,
+          message:
+            "This model redraws one image. Keep one reference and remove the others."
         }
       }
 

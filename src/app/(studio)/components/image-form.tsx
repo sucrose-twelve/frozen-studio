@@ -11,7 +11,7 @@ import {
 } from "@heroui/react"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { ImageSparkles } from "@keyline-icons/react"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Controller, useForm, useWatch } from "react-hook-form"
 
 import { createJob } from "@/actions/jobs/create"
@@ -29,15 +29,17 @@ import {
   IMAGE_TIER_LABELS,
   IMAGE_TIERS,
   LORA_STRENGTH,
-  MAX_REFERENCES
+  REDRAW_DENOISE
 } from "@/constants"
 import { useEngine, useStore } from "@/hooks"
 import {
   canEditImages,
   imageFamily,
   imageSamplingDefaults,
+  isRedrawFamily,
   listImageModels,
   loraLabel,
+  maxReferences,
   textEncodersFor
 } from "@/libs/image-model"
 import { modelLabel } from "@/libs/model-name"
@@ -89,13 +91,16 @@ const COUNT_OPTIONS: Option<number>[] = IMAGE_COUNTS.map((count) => ({
 
 /**
  * The Image form: text to image, or an edit when reference images are added. Qwen-Image 2.1 does both;
- * MOSS-Image and Anima only draw new images (`canEditImages`).
+ * Anima redraws one reference image instead of editing (`isRedrawFamily`), and MOSS-Image only draws new
+ * images (`canEditImages`).
  */
 export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
   const engine = useEngine()
   const prefill = useStore((state) => state.prefill)
   const { showJob } = useStudioQuery()
   const [references, setReferences] = useState<AssetView[]>([])
+  // The same list, current at once: a change of model reads it before the state has caught up
+  const referencesRef = useRef<AssetView[]>([])
   const [place, setPlace] = usePlace("image", !!engine?.isPodMode)
 
   const form = useForm<ImageValidator>({
@@ -114,6 +119,7 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
     sampler,
     lora,
     loraStrength,
+    denoise,
     seed,
     shouldRemoveBackground
   ] = useWatch({
@@ -129,6 +135,7 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
       "sampler",
       "lora",
       "loraStrength",
+      "denoise",
       "seed",
       "shouldRemoveBackground"
     ]
@@ -152,6 +159,8 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
   )
   const loras = familyModels?.loras
   const canEdit = canEditImages(model, installed?.[family])
+  const isRedraw = isRedrawFamily(family)
+  const referenceLimit = maxReferences(family)
   const modelOptions = useMemo(
     () => (models ?? []).map((name) => ({ id: name, label: modelLabel(name) })),
     [models]
@@ -225,6 +234,7 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
         applySampling(currentFamily, assets.length > 0)
       }
 
+      referencesRef.current = assets
       setReferences(assets)
       form.setValue(
         "references",
@@ -236,6 +246,22 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
       }
     },
     [form, applySampling]
+  )
+
+  // A model that redraws starts from one picture: of several (picked for another model, or sent over from
+  // results), the first stays
+  const fitReferences = useCallback(
+    (nextModel: string) => {
+      const limit = maxReferences(imageFamily(nextModel))
+      const current = referencesRef.current
+      if (current.length <= limit) return
+
+      handleReferencesChange(current.slice(0, limit))
+      toast(`${modelLabel(nextModel)} redraws one image`, {
+        description: "The first reference stayed; the others were removed."
+      })
+    },
+    [handleReferencesChange]
   )
 
   // Another family is sampled differently, so its own settings replace the ones on screen; a LoRA only
@@ -250,8 +276,9 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
         form.setValue("lora", null)
       }
       form.setValue("model", value)
+      fitReferences(value)
     },
-    [form, applySampling]
+    [form, applySampling, fitReferences]
   )
   const handleTextEncoderChange = useCallback(
     (value: string) => form.setValue("textEncoder", value),
@@ -302,6 +329,16 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
         typeof value === "number" && Number.isFinite(value)
           ? value
           : LORA_STRENGTH.initial
+      ),
+    [form]
+  )
+  const handleDenoiseChange = useCallback(
+    (value: number | undefined) =>
+      form.setValue(
+        "denoise",
+        typeof value === "number" && Number.isFinite(value)
+          ? value
+          : REDRAW_DENOISE.initial
       ),
     [form]
   )
@@ -384,6 +421,7 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
         sampler: params.sampler ?? null,
         lora: params.lora?.name ?? null,
         loraStrength: params.lora?.strength ?? LORA_STRENGTH.initial,
+        denoise: params.denoise ?? REDRAW_DENOISE.initial,
         seed: params.seed,
         shouldRemoveBackground: params.shouldRemoveBackground
       })
@@ -400,12 +438,14 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
       }
     }
 
+    referencesRef.current = prefill.references
     setReferences(prefill.references)
     form.setValue(
       "references",
       prefill.references.map((asset) => asset.id)
     )
-  }, [prefill, form, applySampling, setPlace])
+    fitReferences(form.getValues("model"))
+  }, [prefill, form, applySampling, setPlace, fitReferences])
 
   useEffect(() => {
     if (!isActive) return
@@ -449,7 +489,9 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
               label='Prompt'
               placeholder={
                 family === "anima"
-                  ? "Tags or plain words, quality first: “masterpiece, best quality, 1girl, black hair, pink sweater, arms crossed, white background”. An artist's style is @name."
+                  ? hasReferences
+                    ? "Tags for the whole picture, as for a new one: the image gives the pose and layout, the prompt the rest. An artist's style is @name."
+                    : "Tags or plain words, quality first: “masterpiece, best quality, 1girl, black hair, pink sweater, arms crossed, white background”. An artist's style is @name."
                   : !hasReferences
                     ? "Describe the image in plain sentences: subject, setting, light, style."
                     : family === "moss"
@@ -465,16 +507,44 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
 
       {canEdit ? (
         <FormSection
-          title='Reference images'
-          note={`${references.length} / ${MAX_REFERENCES.image} · optional`}>
+          title={isRedraw ? "Image to redraw" : "Reference images"}
+          note={`${references.length} / ${referenceLimit} · optional`}>
           <ReferencePicker
             value={references}
             onChange={handleReferencesChange}
-            max={MAX_REFERENCES.image}
-            isOrdered
+            max={referenceLimit}
+            isOrdered={referenceLimit > 1}
             isActive={isActive}
-            hint='Drop, paste or pick images to edit or to borrow from'
+            hint={
+              isRedraw
+                ? "Drop, paste or pick an image: its pose and layout are kept, and it is drawn over"
+                : "Drop, paste or pick images to edit or to borrow from"
+            }
           />
+          {isRedraw && hasReferences ? (
+            <>
+              <NumberField
+                fullWidth
+                variant='secondary'
+                minValue={REDRAW_DENOISE.min}
+                maxValue={REDRAW_DENOISE.max}
+                step={REDRAW_DENOISE.step}
+                value={denoise}
+                onChange={handleDenoiseChange}>
+                <Label className='text-muted text-xs'>Redraw strength</Label>
+                <NumberField.Group>
+                  <NumberField.DecrementButton />
+                  <NumberField.Input />
+                  <NumberField.IncrementButton />
+                </NumberField.Group>
+              </NumberField>
+              <p className='text-muted text-xs'>
+                How much is drawn anew. Around {REDRAW_DENOISE.initial} keeps the pose and
+                changes the line work; higher, and the picture starts to change. 1 ignores
+                the image.
+              </p>
+            </>
+          ) : null}
         </FormSection>
       ) : null}
 
@@ -660,9 +730,11 @@ export function ImageForm({ isActive }: Readonly<{ isActive: boolean }>) {
       </FormSection>
 
       <SubmitBar
-        summary={`${steps} steps · CFG ${cfg} · ${count} ${count === 1 ? "image" : "images"}`}
+        summary={`${steps} steps · CFG ${cfg}${isRedraw && hasReferences ? ` · redraw ${denoise}` : ""} · ${count} ${count === 1 ? "image" : "images"}`}
         blocker={blocker}
-        label={hasReferences ? "Edit image" : "Generate image"}
+        label={
+          hasReferences ? (isRedraw ? "Redraw image" : "Edit image") : "Generate image"
+        }
         icon={<ImageSparkles size={18} strokeWidth={1.75} />}
         isPending={isSubmitting}
       />
