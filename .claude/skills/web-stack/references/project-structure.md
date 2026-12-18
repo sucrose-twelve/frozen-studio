@@ -12,6 +12,7 @@ imports only inside the same feature folder (e.g. a page importing its own
 | `tts/`      | The text-to-speech service (Python): `server.py`, `requirements.txt`, `download_model.py`. Its `.venv-design/` and `models/` are not committed                    |
 | `chat/`     | llama.cpp's server in `bin/llama/` and the chat models (GGUF) in `models/`. Neither is committed                                                                  |
 | `caption/`  | The captioning service (Python), laid out the same way                                                                                                            |
+| `comfyui/`  | Frozen's custom nodes for ComfyUI on this PC (`custom_nodes/frozen_memory`, the memory route) and the `extra_model_paths.yaml` the launcher loads them with       |
 | `tests/`    | **Scripts**, not tests. The project has no automated tests; `tests/` plays the role of a `scripts/` folder (keep the name `tests`)                                |
 | `launcher/` | `Frozen.ps1`, the one-click start (ComfyUI + app + worker, tray icon). Windows PowerShell 5.1, plain ASCII. Its `logs/` output and `frozen.ico` are not committed |
 | `notes/`    | The owner's notes and plans                                                                                                                                       |

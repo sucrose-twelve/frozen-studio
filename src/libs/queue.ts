@@ -73,6 +73,25 @@ export async function requestPodSwitch(action: "start" | "stop") {
 }
 
 /**
+ * Asks the worker to have ComfyUI on this PC let go of the models it holds in VRAM.
+ */
+export async function requestComfyFree() {
+  const client = await redis()
+  const control: Engine.Control = { type: "comfy-free" }
+  await client.publish(REDIS_KEYS.control, JSON.stringify(control))
+}
+
+/**
+ * Switches ComfyUI on this PC letting go of its models after an idle hour on or off. The worker keeps the
+ * choice.
+ */
+export async function requestComfyAutoFree(isOn: boolean) {
+  const client = await redis()
+  const control: Engine.Control = { type: "comfy-auto-free", isOn }
+  await client.publish(REDIS_KEYS.control, JSON.stringify(control))
+}
+
+/**
  * The worker's last report, or `null` when it hasn't reported within the TTL (it isn't running).
  */
 export async function readEngineStatus() {

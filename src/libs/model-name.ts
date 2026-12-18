@@ -33,6 +33,7 @@ const NOISE = new Set([
 const SPELLINGS: Record<string, string> = {
   moss: "MOSS",
   tts: "TTS",
+  vae: "VAE",
   vl: "VL"
 }
 

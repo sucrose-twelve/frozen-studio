@@ -188,6 +188,22 @@ export async function cancelPrompt(place: Engine.Place, promptId: string) {
 }
 
 /**
+ * What ComfyUI holds, from Frozen's memory route (`comfyui/custom_nodes/frozen_memory`): its process id
+ * and its models.
+ *
+ * @returns `null` when ComfyUI doesn't answer, or has no such route (it was started another way)
+ */
+export async function readComfyMemory(place: Engine.Place) {
+  try {
+    const response = await request(place, "/frozen/memory", undefined, 2_500)
+    if (!response.ok) return null
+    return (await response.json()) as { pid: number; models: Engine.ComfyModelMemory[] }
+  } catch {
+    return null
+  }
+}
+
+/**
  * Asks ComfyUI to drop the models it holds in VRAM. It does so right away when idle, and loads them again
  * on its next run.
  */

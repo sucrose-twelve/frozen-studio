@@ -376,6 +376,8 @@ if (-not (Test-Url "$comfyUrl/system_stats")) {
         $comfyArgs = @(
             '-s', 'ComfyUI\main.py', '--port', $comfyPort, '--enable-manager', '--enable-assets',
             '--extra-model-paths-config', "`"$modelPaths`"",
+            # Frozen's own custom nodes: the memory route the header's memory popover reads
+            '--extra-model-paths-config', "`"$(Join-Path $Root 'comfyui\extra_model_paths.yaml')`"",
             '--input-directory', "`"$inputDir`"",
             '--output-directory', "`"$outputDir`""
         )

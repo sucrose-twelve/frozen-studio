@@ -8,9 +8,11 @@ import { logger } from "@/libs/logger"
 import { publishEvent } from "@/libs/queue"
 import { redis, redisDedicated } from "@/libs/redis"
 
+import { freeComfyVram, setComfyAutoFree } from "./comfy-memory"
 import { CanceledError, connectComfySockets } from "./comfy-socket"
 import {
   isAnotherWorkerRunning,
+  refreshGpuSoon,
   setRunningJob,
   startEngineMonitor,
   waitForComfy
@@ -209,6 +211,16 @@ async function runJob(lane: Engine.Place, jobId: string) {
 
 async function handleControl(message: string) {
   const control = JSON.parse(message) as Engine.Control
+
+  if (control.type === "comfy-free") {
+    await freeComfyVram("asked from the memory popover")
+    refreshGpuSoon()
+    return
+  }
+  if (control.type === "comfy-auto-free") {
+    await setComfyAutoFree(control.isOn)
+    return
+  }
 
   if (control.type === "pod") {
     if (!isPodManaged) return

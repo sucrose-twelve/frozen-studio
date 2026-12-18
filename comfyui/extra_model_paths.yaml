@@ -1,0 +1,5 @@
+# Passed to ComfyUI by the launcher next to Comfy Desktop's own model paths: it adds Frozen's custom nodes
+# (custom_nodes/frozen_memory, the memory route) and no model folders.
+frozen:
+  base_path: .
+  custom_nodes: custom_nodes

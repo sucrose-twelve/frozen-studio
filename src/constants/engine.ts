@@ -17,8 +17,17 @@ export const REDIS_KEYS = {
   // The id of the Runpod pod the worker rented, so a worker that restarts finds it again
   pod: "frozen:pod",
   // JSON of the models the pod had when last on, so the forms know them while it is off
-  podModels: "frozen:pod-models"
+  podModels: "frozen:pod-models",
+  // "0" when ComfyUI on this PC keeps its models however long it is idle; missing or "1" lets them go
+  // after `COMFY_IDLE_FREE_MS`
+  comfyAutoFree: "frozen:comfy-auto-free"
 } as const
+
+/**
+ * How long ComfyUI on this PC keeps its models with no job here before the worker lets them go, when that
+ * is switched on in the memory popover.
+ */
+export const COMFY_IDLE_FREE_MS = 60 * 60_000
 
 /**
  * How often the worker rewrites its status, and how long the key lives. The app treats a missing key as

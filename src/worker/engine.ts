@@ -10,7 +10,8 @@ import { readEngineStatus, writeEngineStatus } from "@/libs/queue"
 import { redis } from "@/libs/redis"
 
 import { findCaptionModels } from "./caption"
-import { readVramUsers } from "./gpu"
+import { markComfyUsed, tendComfyMemory } from "./comfy-memory"
+import { readGpuProcesses, vramUsersOf, type GpuProcess } from "./gpu"
 import { findChatModels } from "./llama"
 import { readMemory } from "./memory"
 import {
@@ -74,6 +75,10 @@ type EngineState = {
   hasRestoredModels: boolean
   vramUsers: Engine.VramUser[]
   /**
+   * The GPU counter's last read: other programs' VRAM, and ComfyUI's own.
+   */
+  gpuProcesses: GpuProcess[] | null
+  /**
    * The job each lane is running. One in the pod's lane keeps the pod from going idle.
    */
   running: Record<Engine.Place, string | null>
@@ -89,6 +94,7 @@ const state: EngineState = {
   podModelsAt: 0,
   hasRestoredModels: false,
   vramUsers: [],
+  gpuProcesses: null,
   running: { local: null, pod: null },
   vramAt: 0
 }
@@ -275,10 +281,11 @@ export async function reportEngine() {
   }
   if (isPodManaged) await rememberPodModels(state.comfy.pod.isOnline && state.isPodOnline)
 
-  // The counter is of other programs on this PC's GPU
+  // The counter is of every program on this PC's GPU: the others, and ComfyUI for the memory popover
   if (now - state.vramAt > VRAM_REFRESH_MS) {
     state.vramAt = now
-    state.vramUsers = await readVramUsers()
+    state.gpuProcesses = await readGpuProcesses()
+    state.vramUsers = vramUsersOf(state.gpuProcesses)
   }
 
   const [client, services, memory] = await Promise.all([
@@ -294,6 +301,11 @@ export async function reportEngine() {
   const isPodBusy =
     isPodMode && (state.running.pod !== null || queuedOnPod > 0 || isPodSettingUp())
   await tendPod(isPodBusy)
+  const comfyMemory = await tendComfyMemory(
+    state.comfy.local.isOnline,
+    state.running.local !== null || queuedHere > 0,
+    state.gpuProcesses
+  )
 
   await writeEngineStatus({
     isComfyOnline: state.comfy.local.isOnline,
@@ -301,6 +313,7 @@ export async function reportEngine() {
     vramUsers: state.vramUsers,
     services,
     memory,
+    comfyMemory,
     isPodMode,
     podEngine: isPodMode
       ? {
@@ -376,6 +389,7 @@ export function startEngineMonitor() {
  */
 export function setRunningJob(lane: Engine.Place, id: string | null) {
   state.running[lane] = id
+  if (lane === "local") markComfyUsed()
   return reportEngine().catch(() => undefined)
 }
 
@@ -398,4 +412,12 @@ export async function waitForComfy(place: Engine.Place, onWaiting: () => void) {
     onWaiting()
     await new Promise((resolve) => setTimeout(resolve, 3_000))
   }
+}
+
+/**
+ * Reads the GPU counter again on the next beat instead of up to `VRAM_REFRESH_MS` later, e.g. once
+ * ComfyUI has let go of its models.
+ */
+export function refreshGpuSoon() {
+  state.vramAt = 0
 }

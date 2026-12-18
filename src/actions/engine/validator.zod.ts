@@ -5,3 +5,9 @@ export const podSwitchValidator = z.object({
 })
 
 export type PodSwitchValidator = z.infer<typeof podSwitchValidator>
+
+export const comfyAutoFreeValidator = z.object({
+  isOn: z.boolean()
+})
+
+export type ComfyAutoFreeValidator = z.infer<typeof comfyAutoFreeValidator>

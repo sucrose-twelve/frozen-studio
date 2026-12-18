@@ -684,7 +684,19 @@ through Runpod's v2 API (`worker/runpod.ts`) and the `ssh` on the PATH:
 
 - The worker reports which other programs hold VRAM (`worker/gpu.ts`, a Windows
   performance counter read through PowerShell). From 1 GB up the header warns: with a game
-  open, the models spill into shared memory and a job that takes a minute takes ten.
+  open, the models spill into shared memory and a job that takes a minute takes ten. The
+  same read (`readGpuProcesses`) gives ComfyUI's own share, by the process id its memory
+  route reports.
+- **What ComfyUI on this PC holds** is shown in the header's memory popover
+  (`Engine.Status.comfyMemory`, `worker/comfy-memory.ts`). ComfyUI has no route for its
+  loaded models, so Frozen adds one: `comfyui/custom_nodes/frozen_memory` answers
+  `GET /frozen/memory` with its pid and each model's file, VRAM and size. The launcher
+  loads it with a second `--extra-model-paths-config` (`comfyui/extra_model_paths.yaml`);
+  a ComfyUI started another way has no such route, and the popover says the models can't
+  be listed. "Free VRAM" sends `{ type: "comfy-free" }` and the worker calls `/free` on
+  this PC's ComfyUI only: other programs and the voice service keep theirs. With "Free
+  after an hour idle" on (Redis `frozen:comfy-auto-free`, on unless `"0"`), the worker
+  frees it once `COMFY_IDLE_FREE_MS` after the last job on this PC started or finished.
 - **The engines take turns** (`claimGpu` in `worker/service.ts`). Before a voice, caption
   or chat job the worker asks ComfyUI to drop its models (`freeComfyMemory`) and the other
   services to unload; before a ComfyUI job they all unload. Only the engines on the same

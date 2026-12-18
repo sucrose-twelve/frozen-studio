@@ -382,6 +382,36 @@ declare namespace Engine {
   }
 
   /**
+   * One model ComfyUI on this PC holds, as Frozen's memory route reports it
+   * (`comfyui/custom_nodes/frozen_memory`): its file, or its class for one without a file (the KV cache),
+   * and how much of it is in VRAM out of its whole size, in bytes. Under dynamic VRAM loading only part of
+   * a model may be in VRAM.
+   */
+  export type ComfyModelMemory = {
+    name: string
+    vram: number
+    size: number
+  }
+
+  /**
+   * What ComfyUI on this PC holds, for the memory popover. Only Frozen's own ComfyUI: freeing it lets go of
+   * its models and nothing else on the card.
+   *
+   * - `vram`: bytes its process holds on the GPU, from Windows' counter; `null` when that can't be read
+   * - `models`: the models it holds; `null` without Frozen's memory route (a ComfyUI started another way)
+   * - `isAutoFree`: whether it lets them go after `COMFY_IDLE_FREE_MS` with no job on this PC
+   * - `freeAt`: when that happens next; `null` when it won't (switched off, nothing held, a job running)
+   * - `isBusy`: a job is running on this PC, so they can't be let go now
+   */
+  export type ComfyMemory = {
+    vram: number | null
+    models: ComfyModelMemory[] | null
+    isAutoFree: boolean
+    freeAt: number | null
+    isBusy: boolean
+  }
+
+  /**
    * How a program the worker depends on is doing:
    *
    * - `online`: it answers
@@ -470,6 +500,10 @@ declare namespace Engine {
      */
     memory: Memory
     /**
+     * What ComfyUI on this PC holds, `null` while it is offline.
+     */
+    comfyMemory: ComfyMemory | null
+    /**
      * Whether a GPU pod is set up (`POD_URL`). Animate and Chat run there only.
      */
     isPodMode: boolean
@@ -535,7 +569,10 @@ declare namespace Engine {
    * What the app tells the worker over Redis: stop a job, or switch the GPU pod on or off.
    */
   export type Control =
-    { type: "cancel"; id: string } | { type: "pod"; action: "start" | "stop" }
+    | { type: "cancel"; id: string }
+    | { type: "pod"; action: "start" | "stop" }
+    | { type: "comfy-free" }
+    | { type: "comfy-auto-free"; isOn: boolean }
 
   /**
    * Where the rented GPU pod is in its life. `off` means none is rented (nothing is billed for compute).
